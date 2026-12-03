@@ -235,7 +235,7 @@
         const { useState, useEffect, useMemo, useRef } = React;
 
         const DEFAULT_ADMIN_PIN = "1980";
-        const SEED_CODE = 1980;
+        const DEFAULT_CONTEST_SEED = 1980;
 
         // تعريف جميع التبويبات وتحديد التبويبات المفتوحة دائماً بدون رمز سر
         const ALL_TABS = [
@@ -254,9 +254,10 @@
             return '629' + Math.floor(100000000 + Math.random() * 900000000).toString();
         };
 
-        // توليد 500 بطاقة مسابقة عشوائية
-        function generateContestBatch() {
-            let s = Number(SEED_CODE) % 2147483647;
+        // توليد 500 بطاقة مسابقة عشوائية (معزولة برمز المسابقة الخاص بها)
+        function generateContestBatch(seedValue = DEFAULT_CONTEST_SEED) {
+            let s = Number(seedValue || DEFAULT_CONTEST_SEED) % 2147483647;
+            if (s <= 0) s = DEFAULT_CONTEST_SEED;
             const rand = () => {
                 s = (s * 16807) % 2147483647;
                 return (s - 1) / 2147483646;
@@ -365,7 +366,7 @@
             );
         });
 
-        // شاشة الزبون عند مسح الباركود
+        // شاشة الزبون عند مسح الباركود (معزولة في contest_module)
         function CustomerScanView({ codeParam }) {
             const [status, setStatus] = useState('loading');
             const [cardData, setCardData] = useState(null);
@@ -382,7 +383,7 @@
                     }
                     const { db, ref, get, set } = window.firebaseDB;
                     try {
-                        const cardSnap = await get(ref(db, `contest_cards/${codeParam}`));
+                        const cardSnap = await get(ref(db, `contest_module/cards/${codeParam}`));
                         if (!cardSnap.exists()) {
                             setStatus('invalid');
                             return;
@@ -391,7 +392,7 @@
                         setCardData(card);
                         setImgAttempt(0);
 
-                        const redeemedSnap = await get(ref(db, `contest_redeemed/${codeParam}`));
+                        const redeemedSnap = await get(ref(db, `contest_module/redeemed/${codeParam}`));
                         if (redeemedSnap.exists()) {
                             setRedeemRecord(redeemedSnap.val());
                             setStatus('used');
@@ -404,7 +405,7 @@
                             prize: card.label,
                             claimedAt: nowStr
                         };
-                        await set(ref(db, `contest_redeemed/${codeParam}`), newRecord);
+                        await set(ref(db, `contest_module/redeemed/${codeParam}`), newRecord);
                         setRedeemRecord(newRecord);
                         setStatus('valid');
                     } catch (err) {
@@ -513,9 +514,12 @@
             const [factorySales, setFactorySales] = useState([]);
             const [expenses, setExpenses] = useState([]);
 
+            // نظام المسابقة المعزول بالكامل في contest_module
+            const [contestSeed, setContestSeed] = useState(DEFAULT_CONTEST_SEED);
+            const [contestSeedInput, setContestSeedInput] = useState(String(DEFAULT_CONTEST_SEED));
             const [contestCards, setContestCards] = useState([]);
             const [contestRedeemed, setContestRedeemed] = useState({});
-            const [contestSubTab, setContestSubTab] = useState('stickers');
+            const [contestSubTab, setContestSubTab] = useState('stickers'); // 'stickers' | 'log' | 'settings'
             const [contestBaseUrl, setContestBaseUrl] = useState(window.location.href.split('?')[0]);
             const [contestTypeFilter, setContestTypeFilter] = useState('all');
             const [contestPage, setContestPage] = useState(1);
@@ -599,7 +603,16 @@
                         setExpenses(data ? Object.values(data).filter(Boolean).reverse() : []);
                     });
 
-                    onValue(ref(db, 'contest_cards'), (snapshot) => {
+                    // مستمعات نظام المسابقة المعزول بالكامل في contest_module
+                    onValue(ref(db, 'contest_module/settings'), (snapshot) => {
+                        const sVal = snapshot.val();
+                        if (sVal && sVal.seed) {
+                            setContestSeed(Number(sVal.seed));
+                            setContestSeedInput(String(sVal.seed));
+                        }
+                    });
+
+                    onValue(ref(db, 'contest_module/cards'), (snapshot) => {
                         const data = snapshot.val();
                         if (data) {
                             const sorted = Object.values(data).filter(Boolean).sort((a, b) => a.seq - b.seq);
@@ -609,7 +622,7 @@
                         }
                     });
 
-                    onValue(ref(db, 'contest_redeemed'), (snapshot) => {
+                    onValue(ref(db, 'contest_module/redeemed'), (snapshot) => {
                         setContestRedeemed(snapshot.val() || {});
                     });
                 };
@@ -703,7 +716,6 @@
                 const pin = enteredPin.trim();
                 if (!pin) return;
 
-                // 1. التحقق هل هو رمز الأدمن
                 if (pin === String(adminPin)) {
                     setCurrentSession({
                         name: 'المدير العام (Admin)',
@@ -724,7 +736,6 @@
                     return;
                 }
 
-                // 2. التحقق هل هو رمز أحد المستخدمين المخصصين
                 const matchedUser = customUsers.find(u => String(u.pin) === pin);
                 if (matchedUser) {
                     if (pinPurpose === 'settings') {
@@ -842,31 +853,48 @@
                 );
             };
 
-            // ================= دوال المسابقة والستيكرات =================
+            // ================= دوال المسابقة والستيكرات المعزولة بالكامل =================
+            const handleSaveContestSeed = () => {
+                const parsedSeed = parseInt(contestSeedInput, 10);
+                if (!parsedSeed || parsedSeed <= 0) {
+                    alert('يرجى إدخال رمز توليد صالح للمسابقة.');
+                    return;
+                }
+                setContestSeed(parsedSeed);
+                if (window.firebaseDB) {
+                    const { db, ref, set } = window.firebaseDB;
+                    set(ref(db, 'contest_module/settings'), { seed: parsedSeed });
+                }
+                alert('تم حفظ إعدادات المسابقة المستقلة بنجاح.');
+            };
+
             const handleGenerate500Cards = () => {
                 if (contestCards.length > 0) {
                     if (!confirm('يوجد بطاقات مولدة حالياً. هل تريد استبدالها وتوليد 500 بطاقة جديدة؟')) return;
                 }
-                const newBatch = generateContestBatch();
+                const activeSeed = parseInt(contestSeedInput, 10) || contestSeed || DEFAULT_CONTEST_SEED;
+                setContestSeed(activeSeed);
+                const newBatch = generateContestBatch(activeSeed);
                 if (window.firebaseDB) {
                     const { db, ref, set } = window.firebaseDB;
-                    set(ref(db, 'contest_cards'), newBatch);
+                    set(ref(db, 'contest_module/settings'), { seed: activeSeed });
+                    set(ref(db, 'contest_module/cards'), newBatch);
                     setContestPage(1);
                 }
             };
 
             const handleDeleteAllContestBarcodes = () => {
-                if (!confirm('تحذير: هل أنت متأكد من حذف كل الباركود (الـ 500 بطاقة وسجل القرعة) نهائياً من قاعدة البيانات؟')) return;
+                if (!confirm('تحذير: هل أنت متأكد من حذف كل باركود وسجل المسابقة المعزول نهائياً؟')) return;
                 if (window.firebaseDB) {
                     const { db, ref, remove } = window.firebaseDB;
                     Promise.all([
-                        remove(ref(db, 'contest_cards')),
-                        remove(ref(db, 'contest_redeemed'))
+                        remove(ref(db, 'contest_module/cards')),
+                        remove(ref(db, 'contest_module/redeemed'))
                     ]).then(() => {
                         setContestCards([]);
                         setContestRedeemed({});
                         setContestPage(1);
-                        alert('تم حذف كل الباركود وسجل القرعة بنجاح.');
+                        alert('تم حذف كل باركود وسجل المسابقة بنجاح.');
                     });
                 }
             };
@@ -874,7 +902,7 @@
             const handleUnlockContestCode = (code) => {
                 if (window.firebaseDB) {
                     const { db, ref, remove } = window.firebaseDB;
-                    remove(ref(db, `contest_redeemed/${code}`));
+                    remove(ref(db, `contest_module/redeemed/${code}`));
                 }
             };
 
@@ -889,7 +917,7 @@
                     return {
                         'التسلسل': c.seq,
                         'رمز البطاقة': c.code,
-                        'رمز التوليد': SEED_CODE,
+                        'رمز التوليد': contestSeed,
                         'نوع الجائزة': c.label,
                         'حالة البطاقة': rec ? 'تم التسجيل في القرعة سابقاً' : 'متاحة',
                         'تاريخ التسجيل': rec ? rec.claimedAt : '',
@@ -898,8 +926,27 @@
                 });
                 const worksheet = XLSX.utils.json_to_sheet(rows);
                 const workbook = XLSX.utils.book_new();
-                XLSX.utils.book_append_sheet(workbook, worksheet, `سجل_${SEED_CODE}`);
-                XLSX.writeFile(workbook, `سجل_مسابقة_الشهد_خاتون_${SEED_CODE}.xlsx`);
+                XLSX.utils.book_append_sheet(workbook, worksheet, `مسابقة_${contestSeed}`);
+                XLSX.writeFile(workbook, `سجل_مسابقة_الشهد_خاتون_${contestSeed}.xlsx`);
+            };
+
+            // تصفير أرقام وسجلات التقارير فقط دون المساس بالمخزون أو الأقسام أو المسابقة
+            const handleResetReportsData = () => {
+                if (!confirm('هل تريد تصفير جميع أرقام وسجلات التقارير (مبيعات الكاشير، مبيعات المعمل، الصرفيات) لتصبح (0)؟')) return;
+                if (window.firebaseDB) {
+                    const { db, ref, remove } = window.firebaseDB;
+                    Promise.all([
+                        remove(ref(db, 'orders')),
+                        remove(ref(db, 'factorySales')),
+                        remove(ref(db, 'expenses'))
+                    ]).then(() => {
+                        setOrders([]);
+                        setFactorySales([]);
+                        setExpenses([]);
+                        setCurrentInvoice(null);
+                        alert('تم تصفير جميع أرقام التقارير بنجاح.');
+                    });
+                }
             };
 
             const filteredContestCards = useMemo(() => {
@@ -1126,7 +1173,9 @@
                 });
             }, [factorySales, factorySearchName, factorySearchDate]);
 
+            // تصفير أرقام التقارير تلقائياً إذا كان المخزن فارغاً (لا يوجد أي صنف)
             const filteredOrders = useMemo(() => {
+                if (products.length === 0) return [];
                 return orders.filter(ord => {
                     const ordDate = ord.rawDate;
                     const matchesStart = !startDate || (ordDate && ordDate >= startDate);
@@ -1141,15 +1190,17 @@
             }, [orders, startDate, endDate, filterCategory, reportProductSearch, products]);
 
             const filteredFactoryReports = useMemo(() => {
+                if (products.length === 0) return [];
                 return factorySales.filter(sale => {
                     const matchesStart = !startDate || (sale.rawDate && sale.rawDate >= startDate);
                     const matchesEnd = !endDate || (sale.rawDate && sale.rawDate <= endDate);
                     const matchesSearch = !reportProductSearch.trim() || sale.productName.toLowerCase().includes(reportProductSearch.toLowerCase());
                     return matchesStart && matchesEnd && matchesSearch;
                 });
-            }, [factorySales, startDate, endDate, reportProductSearch]);
+            }, [factorySales, startDate, endDate, reportProductSearch, products]);
 
             const filteredExpensesReports = useMemo(() => {
+                if (products.length === 0) return [];
                 return expenses.filter(exp => {
                     const expDate = exp.rawDate || exp.date;
                     const matchesStart = !startDate || (expDate && expDate >= startDate);
@@ -1157,18 +1208,21 @@
                     const matchesSearch = !reportProductSearch.trim() || exp.details.toLowerCase().includes(reportProductSearch.toLowerCase());
                     return matchesStart && matchesEnd && matchesSearch;
                 });
-            }, [expenses, startDate, endDate, reportProductSearch]);
+            }, [expenses, startDate, endDate, reportProductSearch, products]);
 
             const reportStats = useMemo(() => {
+                if (products.length === 0) {
+                    return { totalSales: 0, totalCost: 0, factoryTotal: 0, totalExpenses: 0, netProfit: 0 };
+                }
                 let sales = 0, cost = 0, factoryTotal = 0, totalExpenses = 0;
-                filteredOrders.forEach(o => { sales += o.total; cost += (o.totalCost || 0); });
-                filteredFactoryReports.forEach(f => { factoryTotal += f.total; });
-                filteredExpensesReports.forEach(e => { totalExpenses += e.amount; });
+                filteredOrders.forEach(o => { sales += (Number(o.total) || 0); cost += (Number(o.totalCost) || 0); });
+                filteredFactoryReports.forEach(f => { factoryTotal += (Number(f.total) || 0); });
+                filteredExpensesReports.forEach(e => { totalExpenses += (Number(e.amount) || 0); });
                 return {
                     totalSales: sales, totalCost: cost, factoryTotal, totalExpenses,
                     netProfit: (sales - cost) + factoryTotal - totalExpenses
                 };
-            }, [filteredOrders, filteredFactoryReports, filteredExpensesReports]);
+            }, [filteredOrders, filteredFactoryReports, filteredExpensesReports, products]);
 
             // مكون محتوى السلة (مشترك بين الشريط الجانبي للابتوب والنافذة المنبثقة للهاتف)
             const renderCartContent = () => (
@@ -1249,10 +1303,9 @@
             return (
                 <>
                     <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#121212] text-gray-200 no-print">
-                        {/* TOP HEADER (متوافق مع الهاتف العمودي واللابتوب) */}
+                        {/* TOP HEADER */}
                         <header className="bg-[#1A1A1A] text-gray-200 border-b border-[#2D2D2D] shadow-md z-30 flex-shrink-0">
                             <div className="max-w-7xl mx-auto px-3 py-2 flex items-center justify-between gap-2">
-                                {/* الشعار والعنوان */}
                                 <div className="flex items-center gap-2 min-w-0">
                                     <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-pink-600 flex-shrink-0 flex items-center justify-center text-white text-base sm:text-lg font-bold shadow">
                                         <i className="fa-solid fa-ice-cream"></i>
@@ -1273,7 +1326,6 @@
                                     </div>
                                 </div>
 
-                                {/* أزرار التحكم العلوية: فتح الصندوق + دخول مستخدم + علامة الضبط */}
                                 <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
                                     <button
                                         onClick={() => alert('تم إرسال إشارة فتح درج النقود بنجاح.')}
@@ -1304,7 +1356,6 @@
                                         </button>
                                     )}
 
-                                    {/* علامة الضبط في الأعلى */}
                                     <button
                                         onClick={handleOpenSettingsRequest}
                                         title="الضبط وصلاحيات الدخول والمستخدمين"
@@ -1349,7 +1400,6 @@
                             {/* 1. POS TAB */}
                             {activeTab === 'pos' && (
                                 <div className="flex-1 flex flex-col md:flex-row overflow-hidden w-full h-full relative">
-                                    {/* قسم المنتجات والأقسام */}
                                     <div className="flex-1 flex flex-col p-2.5 sm:p-4 overflow-hidden bg-[#121212]">
                                         <div className="space-y-2.5 mb-2.5 flex-shrink-0">
                                             <div className="relative">
@@ -1409,7 +1459,6 @@
                                         </div>
                                     </div>
 
-                                    {/* شريط السلة العائم للهاتف العمودي فقط */}
                                     <div className="md:hidden fixed bottom-[56px] left-2.5 right-2.5 z-20">
                                         <button
                                             onClick={() => setIsMobileCartOpen(true)}
@@ -1423,12 +1472,10 @@
                                         </button>
                                     </div>
 
-                                    {/* السلة الجانبية للابتوب (Desktop Sidebar) */}
                                     <div className="hidden md:flex w-80 lg:w-96 bg-[#181818] border-r border-[#2D2D2D] flex-col h-full shadow-xl flex-shrink-0">
                                         {renderCartContent()}
                                     </div>
 
-                                    {/* نافذة السلة المنبثقة للهاتف العمودي (Mobile Bottom Sheet) */}
                                     {isMobileCartOpen && (
                                         <div className="md:hidden fixed inset-0 bg-black/80 z-50 flex flex-col justify-end">
                                             <div className="bg-[#181818] rounded-t-3xl border-t border-[#333] h-[82dvh] flex flex-col overflow-hidden shadow-2xl">
@@ -1642,14 +1689,14 @@
                                 </div>
                             )}
 
-                            {/* 6. CONTEST & STICKERS TAB */}
+                            {/* 6. CONTEST & STICKERS TAB (معزول بالكامل في contest_module) */}
                             {activeTab === 'contest' && canAccessTab('contest') && (
                                 <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
                                     <div className="max-w-7xl mx-auto space-y-4">
                                         <div className="bg-gradient-to-l from-[#3d090e] to-[#1E1E1E] p-4 sm:p-5 rounded-2xl border border-amber-500/40 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                                             <div>
                                                 <h2 className="text-sm sm:text-lg font-black text-amber-300 flex items-center gap-2">
-                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات ({SEED_CODE})
+                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات (معزول - رمز: {contestSeed})
                                                 </h2>
                                                 <p className="text-xs text-gray-300 mt-1">
                                                     البطاقات المولدة: <strong className="text-white">{contestCards.length}</strong> | المستخدمة: <strong className="text-emerald-400">{Object.keys(contestRedeemed).length}</strong>
@@ -1662,8 +1709,46 @@
                                                 <button onClick={() => setContestSubTab('log')} className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs font-black ${contestSubTab === 'log' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
                                                     <i className="fa-solid fa-list-check ml-1"></i> سجل القرعة
                                                 </button>
+                                                <button onClick={() => setContestSubTab('settings')} className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs font-black ${contestSubTab === 'settings' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
+                                                    <i className="fa-solid fa-sliders ml-1"></i> إعدادات المسابقة
+                                                </button>
                                             </div>
                                         </div>
+
+                                        {contestSubTab === 'settings' && (
+                                            <div className="bg-[#1E1E1E] p-4 sm:p-5 rounded-2xl border border-[#2D2D2D] space-y-4">
+                                                <h3 className="text-sm font-black text-amber-300">إعدادات المسابقة المعزولة (لا تؤثر على المخزون أو التقارير)</h3>
+                                                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                                    <div>
+                                                        <label className="block text-xs font-bold text-gray-400 mb-1">رمز التوليد الخاص بالمسابقة:</label>
+                                                        <input
+                                                            type="number"
+                                                            value={contestSeedInput}
+                                                            onChange={e => setContestSeedInput(e.target.value)}
+                                                            className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-black"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-xs font-bold text-gray-400 mb-1">رابط المسح المباشر للزبون:</label>
+                                                        <input
+                                                            type="text"
+                                                            value={contestBaseUrl}
+                                                            onChange={e => setContestBaseUrl(e.target.value)}
+                                                            className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-mono"
+                                                            dir="ltr"
+                                                        />
+                                                    </div>
+                                                </div>
+                                                <div className="flex flex-wrap gap-2">
+                                                    <button onClick={handleSaveContestSeed} className="bg-amber-600 hover:bg-amber-500 text-white font-black px-4 py-2 rounded-xl text-xs">
+                                                        حفظ إعدادات المسابقة
+                                                    </button>
+                                                    <button onClick={handleDeleteAllContestBarcodes} className="bg-red-700 hover:bg-red-600 text-white font-black px-4 py-2 rounded-xl text-xs">
+                                                        تصفير وحذف بيانات المسابقة فقط
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
 
                                         {contestSubTab === 'stickers' && (
                                             <div className="space-y-4">
@@ -1804,6 +1889,18 @@
                             {activeTab === 'reports' && canAccessTab('reports') && (
                                 <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
                                     <div className="max-w-6xl mx-auto space-y-4">
+                                        <div className="flex flex-wrap justify-between items-center bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] gap-2">
+                                            <div>
+                                                <h2 className="text-sm sm:text-base font-black text-white">التقارير والأرباح</h2>
+                                                <p className="text-[11px] text-gray-400">
+                                                    {products.length === 0 ? 'المخزن فارغ حالياً — جميع الأرقام مصفرة (0)' : `عدد الأصناف في المخزن: ${products.length}`}
+                                                </p>
+                                            </div>
+                                            <button onClick={handleResetReportsData} className="bg-red-700 hover:bg-red-600 text-white font-black px-3.5 py-2 rounded-xl text-xs flex items-center gap-1.5">
+                                                <i className="fa-solid fa-rotate-left"></i> تصفير التقارير الآن
+                                            </button>
+                                        </div>
+
                                         <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] grid grid-cols-1 sm:grid-cols-4 gap-3">
                                             <div>
                                                 <label className="block text-xs font-bold text-gray-400 mb-1">من تاريخ:</label>
@@ -1841,7 +1938,7 @@
                                             </div>
                                             <div className="col-span-2 sm:col-span-1 bg-emerald-950/30 p-3.5 rounded-2xl border border-emerald-700/50">
                                                 <span className="text-xs text-emerald-400 font-bold block">صافي الأرباح</span>
-                                                <div className="text-lg font-black text-emerald-400">+{reportStats.netProfit.toLocaleString()} د.ع</div>
+                                                <div className="text-lg font-black text-emerald-400">{reportStats.netProfit >= 0 ? `+${reportStats.netProfit.toLocaleString()}` : reportStats.netProfit.toLocaleString()} د.ع</div>
                                             </div>
                                         </div>
                                     </div>
@@ -1849,7 +1946,7 @@
                             )}
                         </div>
 
-                        {/* شريط التنقل السفلي للهاتف العمودي (Mobile Bottom Navigation Bar) */}
+                        {/* شريط التنقل السفلي للهاتف العمودي */}
                         <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#1A1A1A] border-t border-[#2E2E2E] z-40 px-1 py-1.5 flex items-center justify-around gap-0.5 overflow-x-auto no-scrollbar">
                             {ALL_TABS.map(tab => {
                                 const isUnlocked = canAccessTab(tab.id);
@@ -1940,13 +2037,11 @@
                                     </div>
 
                                     <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
-                                        {/* تنبيه التبويبات المفتوحة */}
                                         <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-2xl p-3 text-xs text-emerald-300 font-bold flex items-center gap-2">
                                             <i className="fa-solid fa-circle-info text-base"></i>
                                             <span>ملاحظة: تبويبات (نقطة البيع، المعمل، الصرفيات) مفتوحة دائماً للجميع بدون رمز سر.</span>
                                         </div>
 
-                                        {/* 1. إعداد رمز الأدمن */}
                                         <div className="bg-[#222] p-4 rounded-2xl border border-[#333] space-y-3">
                                             <h4 className="font-black text-xs sm:text-sm text-amber-400 flex items-center gap-1.5">
                                                 <i className="fa-solid fa-crown"></i> كلمة سر الأدمن (تفتح جميع التبويبات + الضبط)
@@ -1965,7 +2060,6 @@
                                             </form>
                                         </div>
 
-                                        {/* 2. إضافة / تعديل مستخدم بصلاحيات مخصصة */}
                                         <div className="bg-[#222] p-4 rounded-2xl border border-[#333] space-y-3">
                                             <h4 className="font-black text-xs sm:text-sm text-pink-400 flex items-center gap-1.5">
                                                 <i className="fa-solid fa-user-plus"></i>
@@ -2036,7 +2130,6 @@
                                             </form>
                                         </div>
 
-                                        {/* 3. قائمة المستخدمين المضافين */}
                                         <div className="space-y-2">
                                             <h4 className="font-black text-xs text-gray-300">المستخدمون المسجلون ({customUsers.length}):</h4>
                                             {customUsers.length === 0 ? (
