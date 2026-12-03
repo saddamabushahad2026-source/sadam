@@ -2,7 +2,7 @@
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>حلويات ومرطبات الشهد خاتون - النظام المتكامل والمسابقات</title>
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -63,6 +63,9 @@
         ::-webkit-scrollbar { width: 6px; height: 6px; }
         ::-webkit-scrollbar-track { background: #1E1E1E; }
         ::-webkit-scrollbar-thumb { background: #4B5563; border-radius: 10px; }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
 
         @keyframes marquee {
             0% { transform: translateX(-100%); }
@@ -231,8 +234,21 @@
     <script type="text/babel">
         const { useState, useEffect, useMemo, useRef } = React;
 
-        const SECURITY_PIN = "1980";
+        const DEFAULT_ADMIN_PIN = "1980";
         const SEED_CODE = 1980;
+
+        // تعريف جميع التبويبات وتحديد التبويبات المفتوحة دائماً بدون رمز سر
+        const ALL_TABS = [
+            { id: 'pos', label: 'نقطة البيع', icon: 'fa-cash-register', isPublic: true },
+            { id: 'factory', label: 'المعمل', icon: 'fa-industry', isPublic: true },
+            { id: 'expenses', label: 'الصرفيات', icon: 'fa-wallet', isPublic: true },
+            { id: 'categories', label: 'الأقسام', icon: 'fa-layer-group', isPublic: false },
+            { id: 'inventory', label: 'المخزون', icon: 'fa-boxes-stacked', isPublic: false },
+            { id: 'contest', label: 'المسابقة', icon: 'fa-gift', isPublic: false },
+            { id: 'reports', label: 'التقارير', icon: 'fa-chart-line', isPublic: false }
+        ];
+
+        const PROTECTED_TABS_LIST = ALL_TABS.filter(t => !t.isPublic);
 
         const generateBarcodeNumber = () => {
             return '629' + Math.floor(100000000 + Math.random() * 900000000).toString();
@@ -471,10 +487,25 @@
             }
 
             const [activeTab, setActiveTab] = useState('pos');
+            const [isMobileCartOpen, setIsMobileCartOpen] = useState(false);
+
+            // نظام الصلاحيات والمستخدمين والضبط
+            const [adminPin, setAdminPin] = useState(DEFAULT_ADMIN_PIN);
+            const [customUsers, setCustomUsers] = useState([]);
+            const [currentSession, setCurrentSession] = useState(null);
+
             const [isPinModalOpen, setIsPinModalOpen] = useState(false);
+            const [pinPurpose, setPinPurpose] = useState('tab'); // 'tab' | 'settings' | 'login'
             const [pendingTab, setPendingTab] = useState(null);
             const [enteredPin, setEnteredPin] = useState('');
-            const [pinError, setPinError] = useState(false);
+            const [pinError, setPinError] = useState('');
+
+            const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
+            const [newAdminPinInput, setNewAdminPinInput] = useState('');
+            const [newUserName, setNewUserName] = useState('');
+            const [newUserPin, setNewUserPin] = useState('');
+            const [newUserTabs, setNewUserTabs] = useState(['inventory']);
+            const [editingUserId, setEditingUserId] = useState(null);
 
             const [categories, setCategories] = useState(Object.values(INITIAL_CATEGORIES_OBJ));
             const [products, setProducts] = useState([]);
@@ -524,6 +555,20 @@
                 const initListeners = () => {
                     if (!window.firebaseDB) return;
                     const { db, ref, onValue, set } = window.firebaseDB;
+
+                    onValue(ref(db, 'system_settings/adminPin'), (snapshot) => {
+                        const val = snapshot.val();
+                        if (val) {
+                            setAdminPin(String(val));
+                        } else {
+                            set(ref(db, 'system_settings/adminPin'), DEFAULT_ADMIN_PIN);
+                        }
+                    });
+
+                    onValue(ref(db, 'system_users'), (snapshot) => {
+                        const data = snapshot.val();
+                        setCustomUsers(data ? Object.values(data).filter(Boolean) : []);
+                    });
 
                     onValue(ref(db, 'products'), (snapshot) => {
                         const data = snapshot.val();
@@ -577,7 +622,6 @@
                 }
             }, []);
 
-            // تنظيف قائمة طباعة الكارتات بعد انتهاء الطباعة
             useEffect(() => {
                 const onAfterPrint = () => {
                     setPrintCardsQueue([]);
@@ -586,7 +630,6 @@
                 return () => window.removeEventListener('afterprint', onAfterPrint);
             }, []);
 
-            // طباعة الوصولات أو باركود المخزون بحجم A4
             const triggerA4Print = () => {
                 setPrintCardsQueue([]);
                 setTimeout(() => {
@@ -594,7 +637,6 @@
                 }, 250);
             };
 
-            // طباعة كارتات المسابقة بحجم A4 كامل لكل كارت
             const triggerContestA4Print = (cardsList) => {
                 if (!cardsList || cardsList.length === 0) return;
                 setPrintCardsQueue(cardsList);
@@ -603,28 +645,201 @@
                 }, 400);
             };
 
+            // التحقق من صلاحية التبويب للمستخدم الحالي
+            const canAccessTab = (tabId) => {
+                if (tabId === 'pos' || tabId === 'factory' || tabId === 'expenses') return true;
+                if (!currentSession) return false;
+                if (currentSession.role === 'admin') return true;
+                return Array.isArray(currentSession.allowedTabs) && currentSession.allowedTabs.includes(tabId);
+            };
+
+            // طلب الانتقال إلى تبويب
             const handleTabChangeRequest = (tabName) => {
-                if (tabName === 'pos' || tabName === 'factory' || tabName === 'expenses') {
+                if (canAccessTab(tabName)) {
                     setActiveTab(tabName);
+                    return;
+                }
+                setPinPurpose('tab');
+                setPendingTab(tabName);
+                setEnteredPin('');
+                setPinError('');
+                setIsPinModalOpen(true);
+            };
+
+            // فتح نافذة الضبط (تتطلب صلاحية الأدمن)
+            const handleOpenSettingsRequest = () => {
+                if (currentSession && currentSession.role === 'admin') {
+                    setNewAdminPinInput(adminPin);
+                    setIsSettingsModalOpen(true);
                 } else {
-                    setPendingTab(tabName);
+                    setPinPurpose('settings');
+                    setPendingTab(null);
                     setEnteredPin('');
-                    setPinError(false);
+                    setPinError('');
                     setIsPinModalOpen(true);
                 }
             };
 
+            // فتح نافذة تسجيل الدخول بالرمز السري من الأعلى
+            const handleOpenLoginRequest = () => {
+                setPinPurpose('login');
+                setPendingTab(null);
+                setEnteredPin('');
+                setPinError('');
+                setIsPinModalOpen(true);
+            };
+
+            // تسجيل الخروج من الجلسة المحمية (العودة للوضع العام المفتوح)
+            const handleLogoutSession = () => {
+                setCurrentSession(null);
+                if (!['pos', 'factory', 'expenses'].includes(activeTab)) {
+                    setActiveTab('pos');
+                }
+            };
+
+            // معالجة إدخال كلمة السر
             const handlePinSubmit = (e) => {
                 e.preventDefault();
-                if (enteredPin === SECURITY_PIN) {
-                    setActiveTab(pendingTab);
+                const pin = enteredPin.trim();
+                if (!pin) return;
+
+                // 1. التحقق هل هو رمز الأدمن
+                if (pin === String(adminPin)) {
+                    setCurrentSession({
+                        name: 'المدير العام (Admin)',
+                        role: 'admin',
+                        allowedTabs: ALL_TABS.map(t => t.id)
+                    });
                     setIsPinModalOpen(false);
-                    setPendingTab(null);
                     setEnteredPin('');
-                    setPinError(false);
-                } else {
-                    setPinError(true);
+                    setPinError('');
+
+                    if (pinPurpose === 'settings') {
+                        setNewAdminPinInput(adminPin);
+                        setIsSettingsModalOpen(true);
+                    } else if (pinPurpose === 'tab' && pendingTab) {
+                        setActiveTab(pendingTab);
+                    }
+                    setPendingTab(null);
+                    return;
                 }
+
+                // 2. التحقق هل هو رمز أحد المستخدمين المخصصين
+                const matchedUser = customUsers.find(u => String(u.pin) === pin);
+                if (matchedUser) {
+                    if (pinPurpose === 'settings') {
+                        setPinError('عذراً، إعدادات النظام متاحة للأدمن فقط!');
+                        return;
+                    }
+
+                    const allowed = matchedUser.allowedTabs || [];
+                    if (pinPurpose === 'tab' && pendingTab && !allowed.includes(pendingTab)) {
+                        setPinError(`المستخدم (${matchedUser.name}) لا يملك صلاحية الدخول لهذا التبويب!`);
+                        return;
+                    }
+
+                    setCurrentSession({
+                        id: matchedUser.id,
+                        name: matchedUser.name,
+                        role: 'custom',
+                        allowedTabs: allowed
+                    });
+                    setIsPinModalOpen(false);
+                    setEnteredPin('');
+                    setPinError('');
+
+                    if (pinPurpose === 'tab' && pendingTab) {
+                        setActiveTab(pendingTab);
+                    } else if (pinPurpose === 'login' && allowed.length > 0) {
+                        setActiveTab(allowed[0]);
+                    }
+                    setPendingTab(null);
+                    return;
+                }
+
+                setPinError('كلمة السر غير صحيحة!');
+            };
+
+            // حفظ إعدادات رمز الأدمن
+            const handleSaveAdminPin = (e) => {
+                e.preventDefault();
+                const cleanPin = newAdminPinInput.trim();
+                if (cleanPin.length < 3) {
+                    alert('يرجى إدخال رمز سري لا يقل عن 3 أرقام أو أحرف.');
+                    return;
+                }
+                if (customUsers.some(u => String(u.pin) === cleanPin)) {
+                    alert('هذا الرمز مستخدم لأحد الموظفين، يرجى اختيار رمز مختلف للأدمن.');
+                    return;
+                }
+                if (window.firebaseDB) {
+                    const { db, ref, set } = window.firebaseDB;
+                    set(ref(db, 'system_settings/adminPin'), cleanPin);
+                    setAdminPin(cleanPin);
+                    alert('تم تحديث رمز الأدمن بنجاح.');
+                }
+            };
+
+            // إضافة أو تعديل مستخدم مخصص
+            const handleSaveCustomUser = (e) => {
+                e.preventDefault();
+                const name = newUserName.trim();
+                const pin = newUserPin.trim();
+                if (!name || !pin) {
+                    alert('يرجى إدخال اسم المستخدم وكلمة السر.');
+                    return;
+                }
+                if (pin === String(adminPin)) {
+                    alert('لا يمكن استخدام رمز الأدمن لمستخدم عادي.');
+                    return;
+                }
+                const duplicateUser = customUsers.find(u => String(u.pin) === pin && u.id !== editingUserId);
+                if (duplicateUser) {
+                    alert(`كلمة السر هذه مستخدمة مسبقاً للمستخدم: ${duplicateUser.name}`);
+                    return;
+                }
+                if (newUserTabs.length === 0) {
+                    alert('يرجى اختيار تبويب واحد على الأقل لهذا المستخدم.');
+                    return;
+                }
+
+                const userId = editingUserId || `usr_${Date.now()}`;
+                const userObj = {
+                    id: userId,
+                    name,
+                    pin,
+                    allowedTabs: newUserTabs
+                };
+
+                if (window.firebaseDB) {
+                    const { db, ref, set } = window.firebaseDB;
+                    set(ref(db, `system_users/${userId}`), userObj);
+                }
+
+                setEditingUserId(null);
+                setNewUserName('');
+                setNewUserPin('');
+                setNewUserTabs(['inventory']);
+            };
+
+            const handleEditCustomUser = (u) => {
+                setEditingUserId(u.id);
+                setNewUserName(u.name);
+                setNewUserPin(u.pin);
+                setNewUserTabs(u.allowedTabs || []);
+            };
+
+            const handleDeleteCustomUser = (id) => {
+                if (confirm('هل أنت متأكد من حذف هذا المستخدم؟') && window.firebaseDB) {
+                    const { db, ref, remove } = window.firebaseDB;
+                    remove(ref(db, `system_users/${id}`));
+                }
+            };
+
+            const toggleUserTabSelection = (tabId) => {
+                setNewUserTabs(prev =>
+                    prev.includes(tabId) ? prev.filter(t => t !== tabId) : [...prev, tabId]
+                );
             };
 
             // ================= دوال المسابقة والستيكرات =================
@@ -723,6 +938,7 @@
             }, [products, selectedCategory, searchQuery]);
 
             const grandTotal = useMemo(() => cart.reduce((acc, item) => acc + item.itemTotal, 0), [cart]);
+            const totalCartCount = useMemo(() => cart.reduce((acc, item) => acc + item.quantity, 0), [cart]);
 
             const addOrIncrementProductDirectly = (product) => {
                 if (!product) return;
@@ -815,6 +1031,7 @@
 
                 setCurrentInvoice(newOrder);
                 setCart([]);
+                setIsMobileCartOpen(false);
             };
 
             const handleAddFactorySale = (e) => {
@@ -953,96 +1170,237 @@
                 };
             }, [filteredOrders, filteredFactoryReports, filteredExpensesReports]);
 
+            // مكون محتوى السلة (مشترك بين الشريط الجانبي للابتوب والنافذة المنبثقة للهاتف)
+            const renderCartContent = () => (
+                <>
+                    <div className="p-3 bg-[#202020] border-b border-[#2D2D2D] flex items-center justify-between">
+                        <div className="flex items-center gap-2 text-white">
+                            <i className="fa-solid fa-cart-shopping text-pink-500"></i>
+                            <h2 className="font-extrabold text-sm">سلة الطلبات ({totalCartCount})</h2>
+                        </div>
+                        <div className="flex items-center gap-2">
+                            {cart.length > 0 && (
+                                <button onClick={() => setCart([])} className="text-xs text-red-400 bg-red-950/50 px-2.5 py-1 rounded-lg font-bold">
+                                    تفريغ
+                                </button>
+                            )}
+                            <button onClick={() => setIsMobileCartOpen(false)} className="md:hidden w-8 h-8 rounded-lg bg-[#2A2A2A] text-gray-300 flex items-center justify-center">
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="p-2.5 border-b border-[#2D2D2D]">
+                        <form onSubmit={handleScanSubmit} className="relative">
+                            <input
+                                type="text"
+                                placeholder="مسح الباركود للإضافة الفورية..."
+                                value={scanInput}
+                                onChange={e => setScanInput(e.target.value)}
+                                className="w-full pr-9 pl-3 py-2 text-xs bg-[#222] text-white font-bold border border-[#333] rounded-xl focus:outline-none focus:ring-1 focus:ring-pink-500"
+                            />
+                            <i className="fa-solid fa-qrcode absolute right-3 top-2.5 text-gray-400 text-sm"></i>
+                        </form>
+                    </div>
+
+                    <div className="flex-1 overflow-y-auto p-3 space-y-2">
+                        {cart.length === 0 ? (
+                            <div className="h-full flex flex-col items-center justify-center text-gray-500 py-12">
+                                <i className="fa-solid fa-basket-shopping text-3xl text-gray-700 mb-1"></i>
+                                <p className="text-xs font-bold">السلة فارغة حالياً</p>
+                            </div>
+                        ) : (
+                            cart.map(item => (
+                                <div key={item.cartKey} className="flex items-center justify-between bg-[#222] p-2.5 rounded-xl border border-[#333]">
+                                    <div className="flex-1 min-w-0 ml-2">
+                                        <h4 className="font-extrabold text-white text-xs truncate">{item.name}</h4>
+                                        <div className="text-[11px] text-pink-400 font-bold">{item.detailsLabel}</div>
+                                        <div className="text-xs font-black text-emerald-400">{item.itemTotal.toLocaleString()} د.ع</div>
+                                    </div>
+                                    <div className="flex items-center gap-1">
+                                        <button onClick={() => updateCartQuantity(item.cartKey, -1)} className="w-8 h-8 rounded-lg bg-[#2A2A2A] text-white font-bold active:bg-pink-600">-</button>
+                                        <span className="w-6 text-center font-black text-xs">{item.quantity}</span>
+                                        <button onClick={() => updateCartQuantity(item.cartKey, 1)} className="w-8 h-8 rounded-lg bg-[#2A2A2A] text-white font-bold active:bg-pink-600">+</button>
+                                        <button onClick={() => setCart(prev => prev.filter(i => i.cartKey !== item.cartKey))} className="w-8 h-8 rounded-lg bg-red-950/60 text-red-400 mr-1">
+                                            <i className="fa-solid fa-trash-can text-xs"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    <div className="p-3.5 bg-[#202020] border-t border-[#2D2D2D] space-y-2.5">
+                        <div className="flex justify-between items-center text-white bg-[#252525] p-3 rounded-xl border border-[#333]">
+                            <span className="font-black text-sm">المجموع الكلي:</span>
+                            <span className="font-black text-xl text-pink-400">{grandTotal.toLocaleString()} <span className="text-xs">د.ع</span></span>
+                        </div>
+                        <button
+                            disabled={cart.length === 0}
+                            onClick={handleCheckoutOpenDrawer}
+                            className={`w-full py-3 rounded-xl font-black text-white text-sm shadow-lg flex items-center justify-center gap-2 ${cart.length > 0 ? 'bg-gradient-to-r from-emerald-600 to-teal-600 cursor-pointer active:scale-95' : 'bg-[#2A2A2A] text-gray-600 cursor-not-allowed'}`}
+                        >
+                            <i className="fa-solid fa-cash-register"></i><span>إتمام الطلب وفتح الدرج</span>
+                        </button>
+                    </div>
+                </>
+            );
+
             return (
                 <>
-                    <div className="flex flex-col h-screen overflow-hidden bg-[#121212] text-gray-200 no-print">
-                        {/* NAVBAR */}
-                        <header className="bg-[#1A1A1A] text-gray-200 border-b border-[#2D2D2D] shadow-md z-20 flex-shrink-0">
-                            <div className="max-w-7xl mx-auto px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center space-x-2.5 space-x-reverse">
-                                    <div className="w-10 h-10 rounded-full bg-pink-600 flex items-center justify-center text-white text-lg font-bold shadow">
+                    <div className="flex flex-col h-[100dvh] overflow-hidden bg-[#121212] text-gray-200 no-print">
+                        {/* TOP HEADER (متوافق مع الهاتف العمودي واللابتوب) */}
+                        <header className="bg-[#1A1A1A] text-gray-200 border-b border-[#2D2D2D] shadow-md z-30 flex-shrink-0">
+                            <div className="max-w-7xl mx-auto px-3 py-2 flex items-center justify-between gap-2">
+                                {/* الشعار والعنوان */}
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-pink-600 flex-shrink-0 flex items-center justify-center text-white text-base sm:text-lg font-bold shadow">
                                         <i className="fa-solid fa-ice-cream"></i>
                                     </div>
-                                    <div>
-                                        <h1 className="text-sm sm:text-base font-black text-white">حلويات ومرطبات الشهد خاتون</h1>
-                                        <p className="text-[11px] text-emerald-400 font-bold">نظام الكاشير، المعمل، والمسابقات</p>
+                                    <div className="min-w-0">
+                                        <h1 className="text-xs sm:text-base font-black text-white truncate">حلويات ومرطبات الشهد خاتون</h1>
+                                        <div className="flex items-center gap-1.5">
+                                            {currentSession ? (
+                                                <span className="text-[10px] sm:text-[11px] text-amber-400 font-extrabold truncate">
+                                                    <i className="fa-solid fa-user-check ml-1"></i>{currentSession.name}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[10px] sm:text-[11px] text-emerald-400 font-bold truncate">
+                                                    الوضع العام (نقطة البيع / المعمل / الصرفيات)
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
                                 </div>
 
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <button onClick={() => alert('تم إرسال إشارة فتح درج النقود بنجاح.')} className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black shadow flex items-center gap-1">
-                                        <i className="fa-solid fa-cash-register"></i> فتح الصندوق
+                                {/* أزرار التحكم العلوية: فتح الصندوق + دخول مستخدم + علامة الضبط */}
+                                <div className="flex items-center gap-1.5 sm:gap-2 flex-shrink-0">
+                                    <button
+                                        onClick={() => alert('تم إرسال إشارة فتح درج النقود بنجاح.')}
+                                        title="فتح درج النقود"
+                                        className="px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black shadow flex items-center gap-1 active:scale-95"
+                                    >
+                                        <i className="fa-solid fa-cash-register"></i>
+                                        <span className="hidden sm:inline">فتح الصندوق</span>
                                     </button>
 
-                                    <nav className="flex gap-1 bg-[#252525] p-1 rounded-xl border border-[#333] overflow-x-auto">
-                                        <button onClick={() => handleTabChangeRequest('pos')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'pos' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-cash-register ml-1"></i> نقطة البيع
+                                    {currentSession ? (
+                                        <button
+                                            onClick={handleLogoutSession}
+                                            title="قفل التبويبات المحمية"
+                                            className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-red-950/80 hover:bg-red-900 text-red-300 border border-red-800/70 text-xs font-black flex items-center gap-1 active:scale-95"
+                                        >
+                                            <i className="fa-solid fa-right-from-bracket"></i>
+                                            <span className="hidden md:inline">قفل الجلسة</span>
                                         </button>
-                                        <button onClick={() => handleTabChangeRequest('factory')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'factory' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-industry ml-1"></i> المعمل
+                                    ) : (
+                                        <button
+                                            onClick={handleOpenLoginRequest}
+                                            title="دخول برمز مستخدم أو أدمن"
+                                            className="px-2.5 py-1.5 sm:py-2 rounded-xl bg-[#252525] hover:bg-[#333] text-pink-400 border border-[#383838] text-xs font-black flex items-center gap-1 active:scale-95"
+                                        >
+                                            <i className="fa-solid fa-key"></i>
+                                            <span className="hidden md:inline">دخول برمز</span>
                                         </button>
-                                        <button onClick={() => handleTabChangeRequest('expenses')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'expenses' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-wallet ml-1"></i> الصرفيات
-                                        </button>
-                                        <button onClick={() => handleTabChangeRequest('categories')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'categories' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-lock text-[10px] ml-1 text-pink-400"></i> الأقسام
-                                        </button>
-                                        <button onClick={() => handleTabChangeRequest('inventory')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'inventory' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-lock text-[10px] ml-1 text-pink-400"></i> المخزون
-                                        </button>
-                                        <button onClick={() => handleTabChangeRequest('contest')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'contest' ? 'bg-amber-600 text-white' : 'text-amber-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-lock text-[10px] ml-1"></i><i className="fa-solid fa-gift ml-1"></i> المسابقة والستيكرات
-                                        </button>
-                                        <button onClick={() => handleTabChangeRequest('reports')} className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap ${activeTab === 'reports' ? 'bg-pink-600 text-white' : 'text-gray-300 hover:bg-[#333]'}`}>
-                                            <i className="fa-solid fa-lock text-[10px] ml-1 text-pink-400"></i> التقارير
-                                        </button>
-                                    </nav>
+                                    )}
+
+                                    {/* علامة الضبط في الأعلى */}
+                                    <button
+                                        onClick={handleOpenSettingsRequest}
+                                        title="الضبط وصلاحيات الدخول والمستخدمين"
+                                        className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#252525] hover:bg-pink-600 text-gray-200 hover:text-white border border-[#383838] flex items-center justify-center text-base shadow transition-all active:scale-95"
+                                    >
+                                        <i className="fa-solid fa-gear"></i>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* شريط التبويبات الأفقي لشاشات اللابتوب والتابلت */}
+                            <div className="hidden md:block border-t border-[#262626] bg-[#161616]">
+                                <div className="max-w-7xl mx-auto px-3 py-1.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+                                    {ALL_TABS.map(tab => {
+                                        const isUnlocked = canAccessTab(tab.id);
+                                        const isActive = activeTab === tab.id;
+                                        return (
+                                            <button
+                                                key={tab.id}
+                                                onClick={() => handleTabChangeRequest(tab.id)}
+                                                className={`px-3.5 py-1.5 rounded-xl text-xs font-extrabold whitespace-nowrap flex items-center gap-1.5 transition-all ${
+                                                    isActive
+                                                        ? (tab.id === 'contest' ? 'bg-amber-600 text-white shadow' : 'bg-pink-600 text-white shadow')
+                                                        : 'bg-[#222] text-gray-300 hover:bg-[#2C2C2C]'
+                                                }`}
+                                            >
+                                                {!tab.isPublic && (
+                                                    <i className={`fa-solid ${isUnlocked ? 'fa-lock-open text-emerald-400' : 'fa-lock text-pink-400'} text-[10px]`}></i>
+                                                )}
+                                                <i className={`fa-solid ${tab.icon}`}></i>
+                                                <span>{tab.label}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
                         </header>
 
-                        {/* MAIN CONTENT */}
-                        <div className="flex-1 flex flex-col md:flex-row overflow-hidden pb-8">
+                        {/* MAIN CONTENT AREA */}
+                        <div className="flex-1 flex flex-col md:flex-row overflow-hidden pb-16 md:pb-7">
 
                             {/* 1. POS TAB */}
                             {activeTab === 'pos' && (
-                                <div className="flex-1 flex flex-col-reverse md:flex-row overflow-hidden w-full h-full">
-                                    <div className="flex-1 flex flex-col p-3 sm:p-4 overflow-hidden bg-[#121212]">
-                                        <div className="space-y-3 mb-3 flex-shrink-0">
+                                <div className="flex-1 flex flex-col md:flex-row overflow-hidden w-full h-full relative">
+                                    {/* قسم المنتجات والأقسام */}
+                                    <div className="flex-1 flex flex-col p-2.5 sm:p-4 overflow-hidden bg-[#121212]">
+                                        <div className="space-y-2.5 mb-2.5 flex-shrink-0">
                                             <div className="relative">
-                                                <input type="text" placeholder="ابحث باسم المادة أو الباركود..." value={searchQuery} onChange={e => setSearchQuery(e.target.value)} className="w-full pr-10 pl-4 py-2.5 text-sm bg-[#1E1E1E] border border-[#2D2D2D] rounded-xl text-white font-bold focus:outline-none focus:ring-2 focus:ring-pink-500" />
-                                                <i className="fa-solid fa-magnifying-glass absolute right-3.5 top-3 text-gray-400"></i>
+                                                <input
+                                                    type="text"
+                                                    placeholder="ابحث باسم المادة أو امسح الباركود..."
+                                                    value={searchQuery}
+                                                    onChange={e => setSearchQuery(e.target.value)}
+                                                    onKeyDown={e => {
+                                                        if (e.key === 'Enter' && searchQuery.trim()) {
+                                                            const exact = products.find(p => p.barcode === searchQuery.trim() || String(p.id) === searchQuery.trim());
+                                                            if (exact) {
+                                                                addOrIncrementProductDirectly(exact);
+                                                                setSearchQuery('');
+                                                            }
+                                                        }
+                                                    }}
+                                                    className="w-full pr-9 pl-3 py-2 text-xs sm:text-sm bg-[#1E1E1E] border border-[#2D2D2D] rounded-xl text-white font-bold focus:outline-none focus:ring-2 focus:ring-pink-500"
+                                                />
+                                                <i className="fa-solid fa-magnifying-glass absolute right-3 top-2.5 sm:top-3 text-gray-400 text-xs sm:text-sm"></i>
                                             </div>
-                                            <div className="flex space-x-2 space-x-reverse overflow-x-auto pb-1">
-                                                <button onClick={() => setSelectedCategory('all')} className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap ${selectedCategory === 'all' ? 'bg-pink-600 text-white' : 'bg-[#1E1E1E] text-gray-300 border border-[#2D2D2D]'}`}>الكل</button>
+                                            <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+                                                <button onClick={() => setSelectedCategory('all')} className={`px-3.5 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex-shrink-0 ${selectedCategory === 'all' ? 'bg-pink-600 text-white' : 'bg-[#1E1E1E] text-gray-300 border border-[#2D2D2D]'}`}>الكل</button>
                                                 {categories.map(cat => (
-                                                    <button key={cat.id} onClick={() => setSelectedCategory(cat.id)} style={selectedCategory === cat.id ? { backgroundColor: cat.color || '#EC4899', color: '#fff' } : {}} className={`px-4 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap ${selectedCategory === cat.id ? 'shadow' : 'bg-[#1E1E1E] text-gray-300 border border-[#2D2D2D]'}`}>
+                                                    <button key={cat.id} onClick={() => setSelectedCategory(cat.id)} style={selectedCategory === cat.id ? { backgroundColor: cat.color || '#EC4899', color: '#fff' } : {}} className={`px-3.5 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap flex-shrink-0 ${selectedCategory === cat.id ? 'shadow' : 'bg-[#1E1E1E] text-gray-300 border border-[#2D2D2D]'}`}>
                                                         {cat.name}
                                                     </button>
                                                 ))}
                                             </div>
                                         </div>
 
-                                        <div className="flex-1 overflow-y-auto pr-1">
-                                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+                                        <div className="flex-1 overflow-y-auto pr-0.5 pb-14 md:pb-2">
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
                                                 {filteredProducts.map(prod => {
                                                     const isPiece = categories.find(c => c.id === prod.category)?.type === 'piece';
                                                     return (
-                                                        <div key={prod.id} onClick={() => addOrIncrementProductDirectly(prod)} className="group bg-[#1E1E1E] rounded-2xl p-3 border border-[#2D2D2D] hover:border-pink-500/60 cursor-pointer flex flex-col justify-between relative transition-all active:scale-95">
+                                                        <div key={prod.id} onClick={() => addOrIncrementProductDirectly(prod)} className="group bg-[#1E1E1E] rounded-2xl p-2.5 sm:p-3 border border-[#2D2D2D] hover:border-pink-500/60 cursor-pointer flex flex-col justify-between relative transition-all active:scale-95">
                                                             <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[10px] font-extrabold z-10 bg-emerald-950/90 text-emerald-300 border border-emerald-800">
                                                                 {prod.stock > 0 ? `متبقي: ${prod.stock}` : 'نفد'}
                                                             </div>
                                                             <div>
-                                                                <div className="h-24 w-full rounded-xl overflow-hidden mb-2 bg-[#252525]">
+                                                                <div className="h-20 sm:h-24 w-full rounded-xl overflow-hidden mb-2 bg-[#252525]">
                                                                     <img src={prod.image} alt={prod.name} className="w-full h-full object-cover" onError={e => e.target.src='https://placehold.co/300x300/222/FFF?text=صنف'} />
                                                                 </div>
                                                                 <h3 className="font-extrabold text-white text-xs sm:text-sm line-clamp-2">{prod.name}</h3>
                                                             </div>
-                                                            <div className="mt-2 flex items-center justify-between pt-2 border-t border-[#2A2A2A]">
+                                                            <div className="mt-2 flex items-center justify-between pt-1.5 border-t border-[#2A2A2A]">
                                                                 <span className="text-pink-400 font-black text-xs sm:text-sm">
                                                                     {prod.price.toLocaleString()} <span className="text-[10px] font-normal text-gray-400">{isPiece ? 'د.ع/ق' : 'د.ع/كغ'}</span>
                                                                 </span>
-                                                                <span className="w-7 h-7 rounded-full bg-pink-600 flex items-center justify-center text-white"><i className="fa-solid fa-plus text-xs"></i></span>
+                                                                <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-full bg-pink-600 flex items-center justify-center text-white"><i className="fa-solid fa-plus text-[10px] sm:text-xs"></i></span>
                                                             </div>
                                                         </div>
                                                     );
@@ -1051,70 +1409,45 @@
                                         </div>
                                     </div>
 
-                                    {/* CART SIDEBAR */}
-                                    <div className="w-full md:w-80 lg:w-96 bg-[#181818] border-l border-[#2D2D2D] flex flex-col h-full shadow-xl flex-shrink-0">
-                                        <div className="p-3 bg-[#202020] border-b border-[#2D2D2D] flex items-center justify-between">
-                                            <div className="flex items-center gap-2 text-white">
-                                                <i className="fa-solid fa-cart-shopping text-pink-500"></i>
-                                                <h2 className="font-extrabold text-sm">سلة الطلبات</h2>
+                                    {/* شريط السلة العائم للهاتف العمودي فقط */}
+                                    <div className="md:hidden fixed bottom-[56px] left-2.5 right-2.5 z-20">
+                                        <button
+                                            onClick={() => setIsMobileCartOpen(true)}
+                                            className="w-full bg-gradient-to-l from-pink-600 to-rose-600 text-white px-4 py-2.5 rounded-2xl shadow-xl border border-pink-400/30 flex items-center justify-between active:scale-98"
+                                        >
+                                            <div className="flex items-center gap-2">
+                                                <span className="bg-black/30 px-2.5 py-0.5 rounded-lg font-black text-xs">{totalCartCount} أصناف</span>
+                                                <span className="font-black text-xs">عرض السلة وإتمام البيع</span>
                                             </div>
-                                            {cart.length > 0 && <button onClick={() => setCart([])} className="text-xs text-red-400 bg-red-950/50 px-2.5 py-1 rounded-lg font-bold">تفريغ</button>}
-                                        </div>
-
-                                        <div className="p-2.5 border-b border-[#2D2D2D]">
-                                            <form onSubmit={handleScanSubmit} className="relative">
-                                                <input type="text" placeholder="مسح الباركود للإضافة الفورية..." value={scanInput} onChange={e => setScanInput(e.target.value)} className="w-full pr-9 pl-3 py-2 text-xs bg-[#222] text-white font-bold border border-[#333] rounded-xl focus:outline-none focus:ring-1 focus:ring-pink-500" autoFocus />
-                                                <i className="fa-solid fa-qrcode absolute right-3 top-2.5 text-gray-400 text-sm"></i>
-                                            </form>
-                                        </div>
-
-                                        <div className="flex-1 overflow-y-auto p-3 space-y-2">
-                                            {cart.length === 0 ? (
-                                                <div className="h-full flex flex-col items-center justify-center text-gray-500 py-12">
-                                                    <i className="fa-solid fa-basket-shopping text-3xl text-gray-700 mb-1"></i>
-                                                    <p className="text-xs font-bold">السلة فارغة حالياً</p>
-                                                </div>
-                                            ) : (
-                                                cart.map(item => (
-                                                    <div key={item.cartKey} className="flex items-center justify-between bg-[#222] p-2.5 rounded-xl border border-[#333]">
-                                                        <div className="flex-1 min-w-0 ml-2">
-                                                            <h4 className="font-extrabold text-white text-xs truncate">{item.name}</h4>
-                                                            <div className="text-[11px] text-pink-400 font-bold">{item.detailsLabel}</div>
-                                                            <div className="text-xs font-black text-emerald-400">{item.itemTotal.toLocaleString()} د.ع</div>
-                                                        </div>
-                                                        <div className="flex items-center gap-1">
-                                                            <button onClick={() => updateCartQuantity(item.cartKey, -1)} className="w-7 h-7 rounded-lg bg-[#2A2A2A] text-white font-bold">-</button>
-                                                            <span className="w-6 text-center font-black text-xs">{item.quantity}</span>
-                                                            <button onClick={() => updateCartQuantity(item.cartKey, 1)} className="w-7 h-7 rounded-lg bg-[#2A2A2A] text-white font-bold">+</button>
-                                                            <button onClick={() => setCart(prev => prev.filter(i => i.cartKey !== item.cartKey))} className="w-7 h-7 rounded-lg bg-red-950/60 text-red-400 mr-1"><i className="fa-solid fa-trash-can text-xs"></i></button>
-                                                        </div>
-                                                    </div>
-                                                ))
-                                            )}
-                                        </div>
-
-                                        <div className="p-3.5 bg-[#202020] border-t border-[#2D2D2D] space-y-2.5">
-                                            <div className="flex justify-between items-center text-white bg-[#252525] p-3 rounded-xl border border-[#333]">
-                                                <span className="font-black text-sm">المجموع الكلي:</span>
-                                                <span className="font-black text-xl text-pink-400">{grandTotal.toLocaleString()} <span className="text-xs">د.ع</span></span>
-                                            </div>
-                                            <button disabled={cart.length === 0} onClick={handleCheckoutOpenDrawer} className={`w-full py-3 rounded-xl font-black text-white text-sm shadow-lg flex items-center justify-center gap-2 ${cart.length > 0 ? 'bg-gradient-to-r from-emerald-600 to-teal-600 cursor-pointer' : 'bg-[#2A2A2A] text-gray-600 cursor-not-allowed'}`}>
-                                                <i className="fa-solid fa-cash-register"></i><span>إتمام الطلب وفتح الدرج</span>
-                                            </button>
-                                        </div>
+                                            <span className="font-black text-sm">{grandTotal.toLocaleString()} د.ع <i className="fa-solid fa-chevron-up mr-1 text-xs"></i></span>
+                                        </button>
                                     </div>
+
+                                    {/* السلة الجانبية للابتوب (Desktop Sidebar) */}
+                                    <div className="hidden md:flex w-80 lg:w-96 bg-[#181818] border-r border-[#2D2D2D] flex-col h-full shadow-xl flex-shrink-0">
+                                        {renderCartContent()}
+                                    </div>
+
+                                    {/* نافذة السلة المنبثقة للهاتف العمودي (Mobile Bottom Sheet) */}
+                                    {isMobileCartOpen && (
+                                        <div className="md:hidden fixed inset-0 bg-black/80 z-50 flex flex-col justify-end">
+                                            <div className="bg-[#181818] rounded-t-3xl border-t border-[#333] h-[82dvh] flex flex-col overflow-hidden shadow-2xl">
+                                                {renderCartContent()}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
 
                             {/* 2. FACTORY TAB */}
                             {activeTab === 'factory' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-6xl mx-auto space-y-6">
-                                        <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D]">
-                                            <h2 className="text-base font-black text-white mb-4 flex items-center gap-2">
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-6xl mx-auto space-y-4 sm:space-y-6">
+                                        <div className="bg-[#1E1E1E] p-4 sm:p-5 rounded-2xl border border-[#2D2D2D]">
+                                            <h2 className="text-sm sm:text-base font-black text-white mb-3.5 flex items-center gap-2">
                                                 <i className="fa-solid fa-industry text-pink-500"></i> مبيعات المعمل (أسعار مستقلة)
                                             </h2>
-                                            <form onSubmit={handleAddFactorySale} className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+                                            <form onSubmit={handleAddFactorySale} className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                                                 <div>
                                                     <label className="block text-xs font-extrabold text-gray-300 mb-1">المادة من المخزن</label>
                                                     <select value={selectedFactoryProduct} onChange={e => {
@@ -1135,40 +1468,40 @@
                                                     <input type="number" value={factoryPriceCustom} onChange={e => setFactoryPriceCustom(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-pink-400 font-black" />
                                                 </div>
                                                 <div className="flex items-end">
-                                                    <button type="submit" className="w-full bg-pink-600 hover:bg-pink-500 text-white font-black py-2 rounded-xl text-xs">إضافة مبيعات المعمل</button>
+                                                    <button type="submit" className="w-full bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs">إضافة مبيعات المعمل</button>
                                                 </div>
                                             </form>
                                         </div>
 
-                                        <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] p-5">
-                                            <div className="flex flex-wrap justify-between items-center mb-4 gap-3">
+                                        <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] p-4 sm:p-5">
+                                            <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center mb-4 gap-2.5">
                                                 <h3 className="font-black text-white text-sm">سجل مبيعات المعمل</h3>
                                                 <div className="flex gap-2">
-                                                    <input type="text" placeholder="بحث بالاسم..." value={factorySearchName} onChange={e => setFactorySearchName(e.target.value)} className="bg-[#252525] border border-[#333] rounded-xl px-3 py-1.5 text-xs text-white font-bold" />
-                                                    <input type="date" value={factorySearchDate} onChange={e => setFactorySearchDate(e.target.value)} className="bg-[#252525] border border-[#333] rounded-xl px-3 py-1.5 text-xs text-white font-bold" />
+                                                    <input type="text" placeholder="بحث بالاسم..." value={factorySearchName} onChange={e => setFactorySearchName(e.target.value)} className="flex-1 bg-[#252525] border border-[#333] rounded-xl px-3 py-1.5 text-xs text-white font-bold" />
+                                                    <input type="date" value={factorySearchDate} onChange={e => setFactorySearchDate(e.target.value)} className="bg-[#252525] border border-[#333] rounded-xl px-2.5 py-1.5 text-xs text-white font-bold" />
                                                 </div>
                                             </div>
                                             <div className="overflow-x-auto">
-                                                <table className="w-full text-right text-xs">
+                                                <table className="w-full text-right text-xs whitespace-nowrap">
                                                     <thead>
                                                         <tr className="bg-[#252525] text-gray-300 font-black border-b border-[#333]">
-                                                            <th className="p-3">رقم الحركة</th>
-                                                            <th className="p-3">المادة</th>
-                                                            <th className="p-3">الكمية</th>
-                                                            <th className="p-3">سعر المعمل</th>
-                                                            <th className="p-3">الإجمالي</th>
-                                                            <th className="p-3">التاريخ</th>
+                                                            <th className="p-2.5">رقم الحركة</th>
+                                                            <th className="p-2.5">المادة</th>
+                                                            <th className="p-2.5">الكمية</th>
+                                                            <th className="p-2.5">سعر المعمل</th>
+                                                            <th className="p-2.5">الإجمالي</th>
+                                                            <th className="p-2.5">التاريخ</th>
                                                         </tr>
                                                     </thead>
                                                     <tbody className="divide-y divide-[#2D2D2D]">
                                                         {filteredFactorySales.map(sale => (
                                                             <tr key={sale.id} className="hover:bg-[#222]">
-                                                                <td className="p-3 font-mono font-bold text-pink-400">{sale.id}</td>
-                                                                <td className="p-3 font-extrabold">{sale.productName}</td>
-                                                                <td className="p-3 font-bold">{sale.quantity}</td>
-                                                                <td className="p-3 font-bold">{sale.price.toLocaleString()} د.ع</td>
-                                                                <td className="p-3 font-black text-emerald-400">{sale.total.toLocaleString()} د.ع</td>
-                                                                <td className="p-3 text-gray-400">{sale.date}</td>
+                                                                <td className="p-2.5 font-mono font-bold text-pink-400">{sale.id}</td>
+                                                                <td className="p-2.5 font-extrabold">{sale.productName}</td>
+                                                                <td className="p-2.5 font-bold">{sale.quantity}</td>
+                                                                <td className="p-2.5 font-bold">{sale.price.toLocaleString()} د.ع</td>
+                                                                <td className="p-2.5 font-black text-emerald-400">{sale.total.toLocaleString()} د.ع</td>
+                                                                <td className="p-2.5 text-gray-400">{sale.date}</td>
                                                             </tr>
                                                         ))}
                                                     </tbody>
@@ -1181,10 +1514,10 @@
 
                             {/* 3. EXPENSES TAB */}
                             {activeTab === 'expenses' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-4xl mx-auto space-y-6">
-                                        <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D]">
-                                            <h2 className="text-base font-black text-white mb-4 flex items-center gap-2">
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-4xl mx-auto space-y-4 sm:space-y-6">
+                                        <div className="bg-[#1E1E1E] p-4 sm:p-5 rounded-2xl border border-[#2D2D2D]">
+                                            <h2 className="text-sm sm:text-base font-black text-white mb-3.5 flex items-center gap-2">
                                                 <i className="fa-solid fa-wallet text-pink-500"></i> تسجيل المصروفات النقدية
                                             </h2>
                                             <form onSubmit={handleAddExpense} className="space-y-3">
@@ -1206,25 +1539,25 @@
                                             </form>
                                         </div>
 
-                                        <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] p-5">
-                                            <table className="w-full text-right text-xs">
+                                        <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] p-4 sm:p-5 overflow-x-auto">
+                                            <table className="w-full text-right text-xs whitespace-nowrap">
                                                 <thead>
                                                     <tr className="bg-[#252525] text-gray-300 font-black border-b border-[#333]">
-                                                        <th className="p-3">رقم الحركة</th>
-                                                        <th className="p-3">البيان</th>
-                                                        <th className="p-3">المبلغ</th>
-                                                        <th className="p-3">التاريخ</th>
-                                                        <th className="p-3 text-center">حذف</th>
+                                                        <th className="p-2.5">رقم الحركة</th>
+                                                        <th className="p-2.5">البيان</th>
+                                                        <th className="p-2.5">المبلغ</th>
+                                                        <th className="p-2.5">التاريخ</th>
+                                                        <th className="p-2.5 text-center">حذف</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-[#2D2D2D]">
                                                     {expenses.map(exp => (
                                                         <tr key={exp.id}>
-                                                            <td className="p-3 font-mono text-pink-400">{exp.id}</td>
-                                                            <td className="p-3 font-bold text-white">{exp.details}</td>
-                                                            <td className="p-3 font-black text-red-400">{exp.amount.toLocaleString()} د.ع</td>
-                                                            <td className="p-3 text-gray-400">{exp.date}</td>
-                                                            <td className="p-3 text-center">
+                                                            <td className="p-2.5 font-mono text-pink-400">{exp.id}</td>
+                                                            <td className="p-2.5 font-bold text-white">{exp.details}</td>
+                                                            <td className="p-2.5 font-black text-red-400">{exp.amount.toLocaleString()} د.ع</td>
+                                                            <td className="p-2.5 text-gray-400">{exp.date}</td>
+                                                            <td className="p-2.5 text-center">
                                                                 <button onClick={() => handleDeleteExpense(exp.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
                                                             </td>
                                                         </tr>
@@ -1237,14 +1570,14 @@
                             )}
 
                             {/* 4. CATEGORIES TAB */}
-                            {activeTab === 'categories' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-5xl mx-auto space-y-5">
+                            {activeTab === 'categories' && canAccessTab('categories') && (
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-5xl mx-auto space-y-4">
                                         <div className="flex justify-between items-center bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
-                                            <h2 className="text-base font-black text-white">إدارة الأقسام</h2>
-                                            <button onClick={() => { setEditingCategory(null); setIsCategoryModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة قسم</button>
+                                            <h2 className="text-sm sm:text-base font-black text-white">إدارة الأقسام</h2>
+                                            <button onClick={() => { setEditingCategory(null); setIsCategoryModalOpen(true); }} className="bg-pink-600 text-white font-black px-3.5 py-2 rounded-xl text-xs">+ إضافة قسم</button>
                                         </div>
-                                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                                        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                                             {categories.map(cat => (
                                                 <div key={cat.id} className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] flex justify-between items-center">
                                                     <div>
@@ -1252,8 +1585,8 @@
                                                         <span className="text-[11px] text-pink-400 font-bold">{cat.type === 'piece' ? 'نظام القطع' : 'نظام الأوزان'}</span>
                                                     </div>
                                                     <div className="flex gap-1.5">
-                                                        <button onClick={() => { setEditingCategory(cat); setIsCategoryModalOpen(true); }} className="px-3 py-1 bg-blue-950/60 text-blue-400 rounded-lg text-xs font-bold">تعديل</button>
-                                                        <button onClick={() => handleDeleteCategory(cat.id)} className="px-3 py-1 bg-red-950/60 text-red-400 rounded-lg text-xs font-bold">حذف</button>
+                                                        <button onClick={() => { setEditingCategory(cat); setIsCategoryModalOpen(true); }} className="px-3 py-1.5 bg-blue-950/60 text-blue-400 rounded-lg text-xs font-bold">تعديل</button>
+                                                        <button onClick={() => handleDeleteCategory(cat.id)} className="px-3 py-1.5 bg-red-950/60 text-red-400 rounded-lg text-xs font-bold">حذف</button>
                                                     </div>
                                                 </div>
                                             ))}
@@ -1263,18 +1596,18 @@
                             )}
 
                             {/* 5. INVENTORY TAB */}
-                            {activeTab === 'inventory' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-6xl mx-auto space-y-5">
-                                        <div className="flex flex-wrap justify-between items-center bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] gap-3">
-                                            <h2 className="text-base font-black text-white">إدارة المخزون والأسعار</h2>
+                            {activeTab === 'inventory' && canAccessTab('inventory') && (
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-6xl mx-auto space-y-4">
+                                        <div className="flex flex-wrap justify-between items-center bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] gap-2.5">
+                                            <h2 className="text-sm sm:text-base font-black text-white">إدارة المخزون والأسعار</h2>
                                             <div className="flex gap-2">
-                                                <button onClick={() => setBarcodeModalProduct('ALL')} className="bg-purple-600 text-white font-black px-4 py-2 rounded-xl text-xs">طباعة باركود الكل (A4)</button>
-                                                <button onClick={() => { setEditingProduct(null); setIsProductModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة منتج</button>
+                                                <button onClick={() => setBarcodeModalProduct('ALL')} className="bg-purple-600 text-white font-black px-3 py-2 rounded-xl text-xs">طباعة باركود الكل (A4)</button>
+                                                <button onClick={() => { setEditingProduct(null); setIsProductModalOpen(true); }} className="bg-pink-600 text-white font-black px-3 py-2 rounded-xl text-xs">+ إضافة منتج</button>
                                             </div>
                                         </div>
                                         <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] overflow-x-auto">
-                                            <table className="w-full text-right text-xs">
+                                            <table className="w-full text-right text-xs whitespace-nowrap">
                                                 <thead>
                                                     <tr className="bg-[#252525] text-gray-300 font-black border-b border-[#2D2D2D]">
                                                         <th className="p-3">المنتج</th>
@@ -1310,24 +1643,24 @@
                             )}
 
                             {/* 6. CONTEST & STICKERS TAB */}
-                            {activeTab === 'contest' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-7xl mx-auto space-y-5">
-                                        <div className="bg-gradient-to-l from-[#3d090e] to-[#1E1E1E] p-5 rounded-2xl border border-amber-500/40 flex flex-wrap justify-between items-center gap-4">
+                            {activeTab === 'contest' && canAccessTab('contest') && (
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-7xl mx-auto space-y-4">
+                                        <div className="bg-gradient-to-l from-[#3d090e] to-[#1E1E1E] p-4 sm:p-5 rounded-2xl border border-amber-500/40 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                                             <div>
-                                                <h2 className="text-base sm:text-lg font-black text-amber-300 flex items-center gap-2">
-                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات الذكية ({SEED_CODE}) - طباعة بحجم A4
+                                                <h2 className="text-sm sm:text-lg font-black text-amber-300 flex items-center gap-2">
+                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات ({SEED_CODE})
                                                 </h2>
                                                 <p className="text-xs text-gray-300 mt-1">
-                                                    مرتبط بقاعدة البيانات السحابية | البطاقات المولدة: <strong className="text-white">{contestCards.length}</strong> | المستخدمة: <strong className="text-emerald-400">{Object.keys(contestRedeemed).length}</strong>
+                                                    البطاقات المولدة: <strong className="text-white">{contestCards.length}</strong> | المستخدمة: <strong className="text-emerald-400">{Object.keys(contestRedeemed).length}</strong>
                                                 </p>
                                             </div>
-                                            <div className="flex flex-wrap gap-2">
-                                                <button onClick={() => setContestSubTab('stickers')} className={`px-4 py-2 rounded-xl text-xs font-black ${contestSubTab === 'stickers' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
-                                                    <i className="fa-solid fa-qrcode ml-1"></i> الكارتات والطباعة (A4)
+                                            <div className="flex flex-wrap gap-2 w-full sm:w-auto">
+                                                <button onClick={() => setContestSubTab('stickers')} className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs font-black ${contestSubTab === 'stickers' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
+                                                    <i className="fa-solid fa-qrcode ml-1"></i> الكارتات (A4)
                                                 </button>
-                                                <button onClick={() => setContestSubTab('log')} className={`px-4 py-2 rounded-xl text-xs font-black ${contestSubTab === 'log' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
-                                                    <i className="fa-solid fa-list-check ml-1"></i> سجل النتائج والقرعة
+                                                <button onClick={() => setContestSubTab('log')} className={`flex-1 sm:flex-initial px-3.5 py-2 rounded-xl text-xs font-black ${contestSubTab === 'log' ? 'bg-amber-500 text-black' : 'bg-[#252525] text-gray-200'}`}>
+                                                    <i className="fa-solid fa-list-check ml-1"></i> سجل القرعة
                                                 </button>
                                             </div>
                                         </div>
@@ -1337,7 +1670,7 @@
                                                 <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] space-y-3">
                                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                                         <div>
-                                                            <label className="block text-xs font-bold text-gray-400 mb-1">رابط الاستضافة (GitHub Pages / الموقع):</label>
+                                                            <label className="block text-xs font-bold text-gray-400 mb-1">رابط الاستضافة:</label>
                                                             <input type="text" value={contestBaseUrl} onChange={e => setContestBaseUrl(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-mono" dir="ltr" />
                                                         </div>
                                                         <div>
@@ -1351,10 +1684,10 @@
                                                         </div>
                                                         <div className="flex flex-wrap items-end gap-2">
                                                             <button onClick={handleGenerate500Cards} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 px-3 rounded-xl text-xs">
-                                                                <i className="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد 500 باركود
+                                                                <i className="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد 500
                                                             </button>
                                                             <button onClick={handleDeleteAllContestBarcodes} disabled={contestCards.length === 0} className="bg-red-700 hover:bg-red-600 disabled:opacity-40 text-white font-black py-2 px-3 rounded-xl text-xs">
-                                                                <i className="fa-solid fa-trash-can ml-1"></i> حذف كل الباركود
+                                                                <i className="fa-solid fa-trash-can ml-1"></i> حذف الكل
                                                             </button>
                                                         </div>
                                                     </div>
@@ -1362,20 +1695,20 @@
                                                     {contestCards.length > 0 && (
                                                         <div className="flex flex-wrap items-center justify-between pt-3 border-t border-[#2D2D2D] gap-2">
                                                             <div className="flex flex-wrap items-center gap-2">
-                                                                <button onClick={() => triggerContestA4Print(visibleContestCards)} className="bg-amber-600 hover:bg-amber-500 text-white font-black px-4 py-2 rounded-xl text-xs">
-                                                                    <i className="fa-solid fa-print ml-1"></i> طباعة الصفحة الحالية A4 ({visibleContestCards.length})
+                                                                <button onClick={() => triggerContestA4Print(visibleContestCards)} className="bg-amber-600 hover:bg-amber-500 text-white font-black px-3.5 py-2 rounded-xl text-xs">
+                                                                    <i className="fa-solid fa-print ml-1"></i> طباعة الصفحة ({visibleContestCards.length})
                                                                 </button>
-                                                                <button onClick={() => triggerContestA4Print(filteredContestCards)} className="bg-purple-600 hover:bg-purple-500 text-white font-black px-4 py-2 rounded-xl text-xs">
-                                                                    <i className="fa-solid fa-layer-group ml-1"></i> طباعة كل الكارتات A4 ({filteredContestCards.length})
+                                                                <button onClick={() => triggerContestA4Print(filteredContestCards)} className="bg-purple-600 hover:bg-purple-500 text-white font-black px-3.5 py-2 rounded-xl text-xs">
+                                                                    <i className="fa-solid fa-layer-group ml-1"></i> طباعة الكل ({filteredContestCards.length})
                                                                 </button>
-                                                                <button onClick={handleExportContestExcel} className="bg-blue-600 hover:bg-blue-500 text-white font-black px-4 py-2 rounded-xl text-xs">
-                                                                    <i className="fa-solid fa-file-excel ml-1"></i> تصدير Excel
+                                                                <button onClick={handleExportContestExcel} className="bg-blue-600 hover:bg-blue-500 text-white font-black px-3.5 py-2 rounded-xl text-xs">
+                                                                    <i className="fa-solid fa-file-excel ml-1"></i> Excel
                                                                 </button>
                                                             </div>
 
                                                             <div className="flex items-center gap-2 bg-[#252525] px-3 py-1.5 rounded-xl border border-[#333]">
                                                                 <button disabled={contestPage <= 1} onClick={() => setContestPage(p => Math.max(1, p - 1))} className="px-2.5 py-1 bg-[#333] disabled:opacity-30 rounded-lg text-xs font-bold">السابق</button>
-                                                                <span className="text-xs font-black text-amber-400">صفحة {contestPage} من {totalContestPages}</span>
+                                                                <span className="text-xs font-black text-amber-400">{contestPage} / {totalContestPages}</span>
                                                                 <button disabled={contestPage >= totalContestPages} onClick={() => setContestPage(p => Math.min(totalContestPages, p + 1))} className="px-2.5 py-1 bg-[#333] disabled:opacity-30 rounded-lg text-xs font-bold">التالي</button>
                                                             </div>
                                                         </div>
@@ -1383,10 +1716,9 @@
                                                 </div>
 
                                                 {contestCards.length === 0 ? (
-                                                    <div className="bg-[#1E1E1E] border border-[#2D2D2D] rounded-2xl p-12 text-center space-y-3">
-                                                        <i className="fa-solid fa-qrcode text-5xl text-gray-600"></i>
-                                                        <h3 className="text-base font-black text-gray-300">لا توجد باركودات مسابقة مولدة حالياً</h3>
-                                                        <p className="text-xs text-gray-500">اضغط على زر "توليد 500 باركود" لإنشاء دفعة جديدة وحفظها في قاعدة البيانات.</p>
+                                                    <div className="bg-[#1E1E1E] border border-[#2D2D2D] rounded-2xl p-10 text-center space-y-3">
+                                                        <i className="fa-solid fa-qrcode text-4xl text-gray-600"></i>
+                                                        <h3 className="text-sm font-black text-gray-300">لا توجد باركودات مسابقة مولدة حالياً</h3>
                                                     </div>
                                                 ) : (
                                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1399,7 +1731,7 @@
                                                                         {card.label}
                                                                     </span>
                                                                     <div className="flex items-center gap-2">
-                                                                        <button onClick={() => triggerContestA4Print([card])} className="text-amber-400 hover:underline font-bold">طباعة A4</button>
+                                                                        <button onClick={() => triggerContestA4Print([card])} className="text-amber-400 hover:underline font-bold">طباعة</button>
                                                                         <a href={`?c=${card.code}`} target="_blank" className="text-blue-400 hover:underline font-bold">معاينة</a>
                                                                     </div>
                                                                 </div>
@@ -1411,32 +1743,32 @@
                                         )}
 
                                         {contestSubTab === 'log' && (
-                                            <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D] space-y-4">
+                                            <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] space-y-4">
                                                 <div className="flex flex-wrap justify-between items-center gap-3">
                                                     <div className="flex flex-wrap gap-2">
                                                         <input type="text" placeholder="بحث برمز البطاقة MUH-..." value={contestSearchCode} onChange={e => setContestSearchCode(e.target.value)} className="bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-bold" />
                                                         <select value={contestStatusFilter} onChange={e => setContestStatusFilter(e.target.value)} className="bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-bold">
-                                                            <option value="all">جميع البطاقات ({contestCards.length})</option>
-                                                            <option value="used">المستخدمة فقط ({Object.keys(contestRedeemed).length})</option>
-                                                            <option value="available">المتاحة فقط ({contestCards.length - Object.keys(contestRedeemed).length})</option>
+                                                            <option value="all">الكل ({contestCards.length})</option>
+                                                            <option value="used">المستخدمة ({Object.keys(contestRedeemed).length})</option>
+                                                            <option value="available">المتاحة ({contestCards.length - Object.keys(contestRedeemed).length})</option>
                                                         </select>
                                                     </div>
                                                     <div className="flex gap-2">
-                                                        <button onClick={handleExportContestExcel} className="bg-blue-600 text-white font-black px-4 py-2 rounded-xl text-xs">تصدير Excel</button>
-                                                        <button onClick={handleDeleteAllContestBarcodes} className="bg-red-700 text-white font-black px-4 py-2 rounded-xl text-xs">حذف كل الباركود</button>
+                                                        <button onClick={handleExportContestExcel} className="bg-blue-600 text-white font-black px-3.5 py-2 rounded-xl text-xs">Excel</button>
+                                                        <button onClick={handleDeleteAllContestBarcodes} className="bg-red-700 text-white font-black px-3.5 py-2 rounded-xl text-xs">حذف الكل</button>
                                                     </div>
                                                 </div>
 
-                                                <div className="overflow-x-auto max-h-[500px]">
-                                                    <table className="w-full text-right text-xs">
+                                                <div className="overflow-x-auto max-h-[450px]">
+                                                    <table className="w-full text-right text-xs whitespace-nowrap">
                                                         <thead className="sticky top-0 bg-[#252525] text-gray-300 font-black">
                                                             <tr>
-                                                                <th className="p-3">#</th>
-                                                                <th className="p-3">رمز البطاقة</th>
-                                                                <th className="p-3">نوع الجائزة</th>
-                                                                <th className="p-3">الحالة</th>
-                                                                <th className="p-3">وقت التسجيل</th>
-                                                                <th className="p-3">إجراء</th>
+                                                                <th className="p-2.5">#</th>
+                                                                <th className="p-2.5">رمز البطاقة</th>
+                                                                <th className="p-2.5">نوع الجائزة</th>
+                                                                <th className="p-2.5">الحالة</th>
+                                                                <th className="p-2.5">وقت التسجيل</th>
+                                                                <th className="p-2.5">إجراء</th>
                                                             </tr>
                                                         </thead>
                                                         <tbody className="divide-y divide-[#2D2D2D]">
@@ -1444,14 +1776,14 @@
                                                                 const rec = contestRedeemed[c.code];
                                                                 return (
                                                                     <tr key={c.code} className="hover:bg-[#222]">
-                                                                        <td className="p-3 text-gray-400">{c.seq}</td>
-                                                                        <td className="p-3 font-mono font-black text-amber-400" dir="ltr">{c.code}</td>
-                                                                        <td className="p-3 font-bold">{c.label}</td>
-                                                                        <td className="p-3">
+                                                                        <td className="p-2.5 text-gray-400">{c.seq}</td>
+                                                                        <td className="p-2.5 font-mono font-black text-amber-400" dir="ltr">{c.code}</td>
+                                                                        <td className="p-2.5 font-bold">{c.label}</td>
+                                                                        <td className="p-2.5">
                                                                             {rec ? <span className="text-red-400 font-black">تم التسجيل سابقاً</span> : <span className="text-emerald-400 font-bold">متاحة</span>}
                                                                         </td>
-                                                                        <td className="p-3 text-gray-400">{rec ? rec.claimedAt : '-'}</td>
-                                                                        <td className="p-3">
+                                                                        <td className="p-2.5 text-gray-400">{rec ? rec.claimedAt : '-'}</td>
+                                                                        <td className="p-2.5">
                                                                             {rec ? (
                                                                                 <button onClick={() => handleUnlockContestCode(c.code)} className="px-2.5 py-1 bg-amber-950/70 text-amber-300 border border-amber-800 rounded-lg font-bold">إعادة إتاحة</button>
                                                                             ) : '-'}
@@ -1469,10 +1801,10 @@
                             )}
 
                             {/* 7. REPORTS TAB */}
-                            {activeTab === 'reports' && (
-                                <div className="flex-1 p-4 sm:p-6 overflow-y-auto bg-[#121212]">
-                                    <div className="max-w-6xl mx-auto space-y-5">
-                                        <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D] grid grid-cols-1 sm:grid-cols-4 gap-3">
+                            {activeTab === 'reports' && canAccessTab('reports') && (
+                                <div className="flex-1 p-3 sm:p-6 overflow-y-auto bg-[#121212]">
+                                    <div className="max-w-6xl mx-auto space-y-4">
+                                        <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D] grid grid-cols-1 sm:grid-cols-4 gap-3">
                                             <div>
                                                 <label className="block text-xs font-bold text-gray-400 mb-1">من تاريخ:</label>
                                                 <input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white" />
@@ -1491,23 +1823,23 @@
                                         </div>
 
                                         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-                                            <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
+                                            <div className="bg-[#1E1E1E] p-3.5 rounded-2xl border border-[#2D2D2D]">
                                                 <span className="text-xs text-gray-400 block">مبيعات الكاشير</span>
-                                                <div className="text-lg font-black text-pink-400">{reportStats.totalSales.toLocaleString()} د.ع</div>
+                                                <div className="text-base sm:text-lg font-black text-pink-400">{reportStats.totalSales.toLocaleString()} د.ع</div>
                                             </div>
-                                            <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
+                                            <div className="bg-[#1E1E1E] p-3.5 rounded-2xl border border-[#2D2D2D]">
                                                 <span className="text-xs text-gray-400 block">مبيعات المعمل</span>
-                                                <div className="text-lg font-black text-cyan-400">{reportStats.factoryTotal.toLocaleString()} د.ع</div>
+                                                <div className="text-base sm:text-lg font-black text-cyan-400">{reportStats.factoryTotal.toLocaleString()} د.ع</div>
                                             </div>
-                                            <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
+                                            <div className="bg-[#1E1E1E] p-3.5 rounded-2xl border border-[#2D2D2D]">
                                                 <span className="text-xs text-gray-400 block">الصرفيات</span>
-                                                <div className="text-lg font-black text-red-400">{reportStats.totalExpenses.toLocaleString()} د.ع</div>
+                                                <div className="text-base sm:text-lg font-black text-red-400">{reportStats.totalExpenses.toLocaleString()} د.ع</div>
                                             </div>
-                                            <div className="bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
+                                            <div className="bg-[#1E1E1E] p-3.5 rounded-2xl border border-[#2D2D2D]">
                                                 <span className="text-xs text-gray-400 block">التكلفة</span>
-                                                <div className="text-lg font-black text-amber-400">{reportStats.totalCost.toLocaleString()} د.ع</div>
+                                                <div className="text-base sm:text-lg font-black text-amber-400">{reportStats.totalCost.toLocaleString()} د.ع</div>
                                             </div>
-                                            <div className="bg-emerald-950/30 p-4 rounded-2xl border border-emerald-700/50">
+                                            <div className="col-span-2 sm:col-span-1 bg-emerald-950/30 p-3.5 rounded-2xl border border-emerald-700/50">
                                                 <span className="text-xs text-emerald-400 font-bold block">صافي الأرباح</span>
                                                 <div className="text-lg font-black text-emerald-400">+{reportStats.netProfit.toLocaleString()} د.ع</div>
                                             </div>
@@ -1517,8 +1849,33 @@
                             )}
                         </div>
 
-                        {/* الشريط المتحرك السفلي */}
-                        <footer className="fixed bottom-0 left-0 right-0 bg-[#181818] border-t border-[#2D2D2D] text-pink-400 font-black text-xs py-1.5 overflow-hidden z-30">
+                        {/* شريط التنقل السفلي للهاتف العمودي (Mobile Bottom Navigation Bar) */}
+                        <nav className="md:hidden fixed bottom-0 left-0 right-0 bg-[#1A1A1A] border-t border-[#2E2E2E] z-40 px-1 py-1.5 flex items-center justify-around gap-0.5 overflow-x-auto no-scrollbar">
+                            {ALL_TABS.map(tab => {
+                                const isUnlocked = canAccessTab(tab.id);
+                                const isActive = activeTab === tab.id;
+                                return (
+                                    <button
+                                        key={tab.id}
+                                        onClick={() => handleTabChangeRequest(tab.id)}
+                                        className={`flex flex-col items-center justify-center min-w-[48px] px-1.5 py-1 rounded-xl transition-all relative ${
+                                            isActive
+                                                ? (tab.id === 'contest' ? 'bg-amber-600/20 text-amber-400' : 'bg-pink-600/20 text-pink-400')
+                                                : 'text-gray-400'
+                                        }`}
+                                    >
+                                        {!tab.isPublic && (
+                                            <i className={`fa-solid ${isUnlocked ? 'fa-lock-open text-emerald-400' : 'fa-lock text-pink-500'} text-[8px] absolute top-1 left-1.5`}></i>
+                                        )}
+                                        <i className={`fa-solid ${tab.icon} text-sm mb-0.5`}></i>
+                                        <span className="text-[10px] font-extrabold leading-tight">{tab.label}</span>
+                                    </button>
+                                );
+                            })}
+                        </nav>
+
+                        {/* الشريط المتحرك السفلي للابتوب */}
+                        <footer className="hidden md:block fixed bottom-0 left-0 right-0 bg-[#181818] border-t border-[#2D2D2D] text-pink-400 font-black text-xs py-1 overflow-hidden z-30">
                             <div className="whitespace-nowrap overflow-hidden">
                                 <span className="animate-marquee inline-block">
                                     مصمم التطبيق مهند صباح 07869991700 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; حلويات ومرطبات الشهد خاتون - نظام نقطة البيع والمسابقات المتكامل &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; مصمم التطبيق مهند صباح 07869991700
@@ -1526,22 +1883,198 @@
                             </div>
                         </footer>
 
-                        {/* PIN MODAL */}
+                        {/* ================= نافذة كلمة السر (PIN MODAL) ================= */}
                         {isPinModalOpen && (
                             <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-3">
-                                <div className="bg-[#1E1E1E] rounded-3xl max-w-xs w-full p-6 space-y-4 border border-[#333] text-center">
+                                <div className="bg-[#1E1E1E] rounded-3xl max-w-xs w-full p-6 space-y-4 border border-[#333] text-center shadow-2xl">
                                     <div className="w-12 h-12 rounded-full bg-pink-600/20 text-pink-500 flex items-center justify-center text-xl mx-auto">
-                                        <i className="fa-solid fa-lock"></i>
+                                        <i className={`fa-solid ${pinPurpose === 'settings' ? 'fa-gear' : 'fa-lock'}`}></i>
                                     </div>
-                                    <h3 className="font-extrabold text-base text-white">أدخل الرمز السري</h3>
+                                    <div>
+                                        <h3 className="font-extrabold text-base text-white">
+                                            {pinPurpose === 'settings'
+                                                ? 'دخول إعدادات النظام (الأدمن)'
+                                                : pinPurpose === 'login'
+                                                ? 'تسجيل الدخول بالرمز السري'
+                                                : 'تبويب محمي - أدخل كلمة السر'}
+                                        </h3>
+                                        <p className="text-[11px] text-gray-400 mt-1">
+                                            {pinPurpose === 'settings'
+                                                ? 'أدخل كلمة سر الأدمن لإدارة المستخدمين والصلاحيات'
+                                                : 'أدخل كلمة سر الأدمن أو كلمة السر المخصصة لك'}
+                                        </p>
+                                    </div>
                                     <form onSubmit={handlePinSubmit} className="space-y-3">
-                                        <input type="password" maxLength="10" value={enteredPin} onChange={e => { setEnteredPin(e.target.value); setPinError(false); }} placeholder="••••" className="w-full text-center tracking-widest text-lg font-bold py-2 bg-[#252525] border border-[#333] rounded-xl text-white" autoFocus />
-                                        {pinError && <p className="text-red-400 text-xs font-bold">الرمز السري غير صحيح!</p>}
+                                        <input
+                                            type="password"
+                                            inputMode="numeric"
+                                            maxLength="15"
+                                            value={enteredPin}
+                                            onChange={e => { setEnteredPin(e.target.value); setPinError(''); }}
+                                            placeholder="••••"
+                                            className="w-full text-center tracking-widest text-xl font-black py-2.5 bg-[#252525] border border-[#383838] rounded-xl text-white focus:outline-none focus:border-pink-500"
+                                            autoFocus
+                                        />
+                                        {pinError && <p className="text-red-400 text-xs font-bold">{pinError}</p>}
                                         <div className="flex gap-2">
-                                            <button type="submit" className="flex-1 bg-pink-600 text-white font-bold py-2 rounded-xl text-xs">دخول</button>
-                                            <button type="button" onClick={() => setIsPinModalOpen(false)} className="px-4 bg-[#2A2A2A] text-gray-300 font-bold py-2 rounded-xl text-xs">إلغاء</button>
+                                            <button type="submit" className="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs">دخول</button>
+                                            <button type="button" onClick={() => setIsPinModalOpen(false)} className="px-4 bg-[#2A2A2A] text-gray-300 font-bold py-2.5 rounded-xl text-xs">إلغاء</button>
                                         </div>
                                     </form>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* ================= نافذة الضبط وصلاحيات المستخدمين (SETTINGS MODAL) ================= */}
+                        {isSettingsModalOpen && (
+                            <div className="fixed inset-0 bg-black/85 backdrop-blur-sm z-50 flex items-center justify-center p-3">
+                                <div className="bg-[#1A1A1A] rounded-3xl max-w-2xl w-full max-h-[90dvh] flex flex-col border border-[#333] shadow-2xl overflow-hidden">
+                                    <div className="p-4 bg-[#222] border-b border-[#333] flex items-center justify-between">
+                                        <div className="flex items-center gap-2 text-white">
+                                            <i className="fa-solid fa-gear text-pink-500 text-lg"></i>
+                                            <h3 className="font-black text-sm sm:text-base">الضبط وصلاحيات الدخول والمستخدمين</h3>
+                                        </div>
+                                        <button onClick={() => setIsSettingsModalOpen(false)} className="w-8 h-8 rounded-xl bg-[#2E2E2E] text-gray-300 hover:text-white flex items-center justify-center">
+                                            <i className="fa-solid fa-xmark"></i>
+                                        </button>
+                                    </div>
+
+                                    <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
+                                        {/* تنبيه التبويبات المفتوحة */}
+                                        <div className="bg-emerald-950/30 border border-emerald-800/50 rounded-2xl p-3 text-xs text-emerald-300 font-bold flex items-center gap-2">
+                                            <i className="fa-solid fa-circle-info text-base"></i>
+                                            <span>ملاحظة: تبويبات (نقطة البيع، المعمل، الصرفيات) مفتوحة دائماً للجميع بدون رمز سر.</span>
+                                        </div>
+
+                                        {/* 1. إعداد رمز الأدمن */}
+                                        <div className="bg-[#222] p-4 rounded-2xl border border-[#333] space-y-3">
+                                            <h4 className="font-black text-xs sm:text-sm text-amber-400 flex items-center gap-1.5">
+                                                <i className="fa-solid fa-crown"></i> كلمة سر الأدمن (تفتح جميع التبويبات + الضبط)
+                                            </h4>
+                                            <form onSubmit={handleSaveAdminPin} className="flex gap-2">
+                                                <input
+                                                    type="text"
+                                                    value={newAdminPinInput}
+                                                    onChange={e => setNewAdminPinInput(e.target.value)}
+                                                    placeholder="رمز الأدمن..."
+                                                    className="flex-1 bg-[#181818] border border-[#383838] rounded-xl px-3 py-2 text-xs sm:text-sm text-white font-black tracking-widest"
+                                                />
+                                                <button type="submit" className="bg-amber-600 hover:bg-amber-500 text-white font-black px-4 py-2 rounded-xl text-xs">
+                                                    حفظ رمز الأدمن
+                                                </button>
+                                            </form>
+                                        </div>
+
+                                        {/* 2. إضافة / تعديل مستخدم بصلاحيات مخصصة */}
+                                        <div className="bg-[#222] p-4 rounded-2xl border border-[#333] space-y-3">
+                                            <h4 className="font-black text-xs sm:text-sm text-pink-400 flex items-center gap-1.5">
+                                                <i className="fa-solid fa-user-plus"></i>
+                                                {editingUserId ? 'تعديل صلاحيات المستخدم' : 'إضافة مستخدم جديد بكلمة سر وتبويبات مخصصة'}
+                                            </h4>
+                                            <form onSubmit={handleSaveCustomUser} className="space-y-3">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                                    <div>
+                                                        <label className="block text-[11px] font-bold text-gray-400 mb-1">اسم المستخدم / الموظف:</label>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="مثال: كاشير 2 أو أمين المخزن"
+                                                            value={newUserName}
+                                                            onChange={e => setNewUserName(e.target.value)}
+                                                            className="w-full bg-[#181818] border border-[#383838] rounded-xl px-3 py-2 text-xs text-white font-bold"
+                                                        />
+                                                    </div>
+                                                    <div>
+                                                        <label className="block text-[11px] font-bold text-gray-400 mb-1">كلمة السر الخاصة به:</label>
+                                                        <input
+                                                            type="text"
+                                                            placeholder="أدخل الرمز السري..."
+                                                            value={newUserPin}
+                                                            onChange={e => setNewUserPin(e.target.value)}
+                                                            className="w-full bg-[#181818] border border-[#383838] rounded-xl px-3 py-2 text-xs text-white font-black tracking-wider"
+                                                        />
+                                                    </div>
+                                                </div>
+
+                                                <div>
+                                                    <label className="block text-[11px] font-bold text-gray-400 mb-1.5">حدد التبويبات المسموح له بالدخول إليها:</label>
+                                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                                                        {PROTECTED_TABS_LIST.map(t => {
+                                                            const checked = newUserTabs.includes(t.id);
+                                                            return (
+                                                                <button
+                                                                    type="button"
+                                                                    key={t.id}
+                                                                    onClick={() => toggleUserTabSelection(t.id)}
+                                                                    className={`p-2.5 rounded-xl border text-xs font-extrabold flex items-center justify-center gap-1.5 transition-all ${
+                                                                        checked
+                                                                            ? 'bg-pink-600/20 border-pink-500 text-pink-300'
+                                                                            : 'bg-[#181818] border-[#333] text-gray-400'
+                                                                    }`}
+                                                                >
+                                                                    <i className={`fa-solid ${checked ? 'fa-square-check text-pink-400' : 'fa-square'}`}></i>
+                                                                    <span>{t.label}</span>
+                                                                </button>
+                                                            );
+                                                        })}
+                                                    </div>
+                                                </div>
+
+                                                <div className="flex gap-2 pt-1">
+                                                    <button type="submit" className="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs">
+                                                        {editingUserId ? 'حفظ التعديلات' : '+ إضافة المستخدم وصلاحياته'}
+                                                    </button>
+                                                    {editingUserId && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { setEditingUserId(null); setNewUserName(''); setNewUserPin(''); setNewUserTabs(['inventory']); }}
+                                                            className="px-4 bg-[#333] text-gray-300 font-bold py-2.5 rounded-xl text-xs"
+                                                        >
+                                                            إلغاء التعديل
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </form>
+                                        </div>
+
+                                        {/* 3. قائمة المستخدمين المضافين */}
+                                        <div className="space-y-2">
+                                            <h4 className="font-black text-xs text-gray-300">المستخدمون المسجلون ({customUsers.length}):</h4>
+                                            {customUsers.length === 0 ? (
+                                                <div className="bg-[#222] border border-[#333] rounded-2xl p-6 text-center text-xs text-gray-500 font-bold">
+                                                    لا يوجد مستخدمون مخصصون بعد. يمكنك إضافة مستخدم أعلاه.
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-2">
+                                                    {customUsers.map(u => (
+                                                        <div key={u.id} className="bg-[#222] border border-[#333] rounded-2xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                                            <div>
+                                                                <div className="flex items-center gap-2">
+                                                                    <span className="font-black text-white text-xs sm:text-sm">{u.name}</span>
+                                                                    <span className="bg-[#161616] border border-[#383838] text-amber-400 font-mono text-xs px-2 py-0.5 rounded-lg">
+                                                                        الرمز: {u.pin}
+                                                                    </span>
+                                                                </div>
+                                                                <div className="flex flex-wrap gap-1 mt-1.5">
+                                                                    {(u.allowedTabs || []).map(tabId => {
+                                                                        const tInfo = ALL_TABS.find(x => x.id === tabId);
+                                                                        return (
+                                                                            <span key={tabId} className="text-[10px] bg-pink-950/60 text-pink-300 border border-pink-800/50 px-2 py-0.5 rounded-md font-bold">
+                                                                                {tInfo ? tInfo.label : tabId}
+                                                                            </span>
+                                                                        );
+                                                                    })}
+                                                                </div>
+                                                            </div>
+                                                            <div className="flex gap-1.5 self-end sm:self-center">
+                                                                <button onClick={() => handleEditCustomUser(u)} className="px-3 py-1.5 bg-blue-950/60 text-blue-400 rounded-lg text-xs font-bold">تعديل</button>
+                                                                <button onClick={() => handleDeleteCustomUser(u.id)} className="px-3 py-1.5 bg-red-950/60 text-red-400 rounded-lg text-xs font-bold">حذف</button>
+                                                            </div>
+                                                        </div>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
                                 </div>
                             </div>
                         )}
@@ -1549,7 +2082,7 @@
                         {/* INVOICE MODAL (ON SCREEN) */}
                         {currentInvoice && (
                             <div className="fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-3">
-                                <div className="bg-white text-gray-900 rounded-3xl max-w-md w-full p-6 space-y-3 shadow-2xl relative">
+                                <div className="bg-white text-gray-900 rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-3 shadow-2xl relative">
                                     <button onClick={() => setCurrentInvoice(null)} className="absolute top-3 left-3 text-gray-400 text-lg"><i className="fa-solid fa-xmark"></i></button>
                                     <div className="text-center pb-2 border-b border-dashed border-gray-300">
                                         <h3 className="font-black text-base">حلويات ومرطبات الشهد خاتون</h3>
@@ -1584,7 +2117,7 @@
                         {/* BARCODE PRINT MODAL (INVENTORY) */}
                         {barcodeModalProduct && (
                             <div className="fixed inset-0 bg-black/85 z-50 flex items-center justify-center p-3">
-                                <div className="bg-white text-gray-900 rounded-3xl max-w-md w-full p-6 space-y-4">
+                                <div className="bg-white text-gray-900 rounded-3xl max-w-md w-full p-5 sm:p-6 space-y-4">
                                     <div className="flex justify-between items-center border-b pb-2">
                                         <h3 className="font-black text-sm">طباعة باركود المنتجات (A4)</h3>
                                         <button onClick={() => setBarcodeModalProduct(null)} className="text-gray-500"><i className="fa-solid fa-xmark"></i></button>
