@@ -21,7 +21,7 @@
     <!-- ربط كود Firebase الموحد -->
     <script type="module">
         import { initializeApp } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js";
-        import { getDatabase, ref, set, onValue, push, remove, get } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-database.js";
+        import { getDatabase, ref, set, onValue, push, remove, get, update } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyBukOKBEbjkfdmG311eNmlCF4ig4pkE__4",
@@ -37,7 +37,7 @@
         const app = initializeApp(firebaseConfig);
         const db = getDatabase(app);
 
-        window.firebaseDB = { db, ref, set, onValue, push, remove, get };
+        window.firebaseDB = { db, ref, set, onValue, push, remove, get, update };
         window.dispatchEvent(new Event('firebase-ready'));
     </script>
 
@@ -103,23 +103,11 @@
         }
 
         /* شاشة الزبون عند مسح الباركود */
-        .overlay-type-1 {
-            position: absolute; bottom: 5.8%; left: 50%; transform: translateX(-50%);
-            width: 44%; height: 4.2%; background: #fdf6e7;
-            display: flex; justify-content: center; align-items: center;
-            font-size: 20px; font-weight: 900; color: #1a1a1a; direction: ltr; border-radius: 8px;
-        }
         .overlay-type-2 {
             position: absolute; bottom: 29.3%; left: 50%; transform: translateX(-50%);
             width: 66%; height: 4.6%;
             display: flex; justify-content: center; align-items: center;
             font-size: 22px; font-weight: 900; color: #5c1119; direction: ltr;
-        }
-        .overlay-type-3 {
-            position: absolute; bottom: 3.2%; left: 50%; transform: translateX(-50%);
-            background: rgba(92, 17, 25, 0.94); border: 1.5px solid #d4af37;
-            color: #fff8e7; padding: 2px 16px; border-radius: 20px;
-            font-size: 15px; font-weight: 800; direction: ltr;
         }
 
         /* ================= تنسيقات الطباعة بحجم A4 كامل ================= */
@@ -144,7 +132,6 @@
                 print-color-adjust: exact !important;
             }
 
-            /* 1. طباعة الوصولات (الفواتير) بحجم A4 */
             .invoice-a4-print-only {
                 display: block !important;
                 width: 210mm !important;
@@ -156,7 +143,6 @@
                 color: #000000 !important;
             }
 
-            /* 2. طباعة باركود المخزون بحجم A4 */
             .barcodes-a4-print-only {
                 display: grid !important;
                 grid-template-columns: repeat(3, 1fr) !important;
@@ -168,7 +154,6 @@
                 color: #000000 !important;
             }
 
-            /* 3. طباعة كارتات المسابقة بحجم A4 كامل لكل كارت */
             .stickers-a4-print-only {
                 display: block !important;
                 width: 210mm !important;
@@ -233,45 +218,40 @@
 
         const SECURITY_PIN = "1980";
         const SEED_CODE = 1980;
+        const CONTEST_COUNT = 1000;
+        const CONTEST_LABEL = 'لقد دخلت إلى قرعة 250 ألف';
+        const FACTORY_PHONE = '07725936608';
+        const INSTA_HANDLE = 'mo9_mo';
 
         const generateBarcodeNumber = () => {
             return '629' + Math.floor(100000000 + Math.random() * 900000000).toString();
         };
 
-        // توليد 500 بطاقة مسابقة عشوائية
-        function generateContestBatch() {
+        // توليد 1000 بطاقة مسابقة دفعة واحدة (قرعة 250 ألف -> الصورة 2)
+        function generateContestBatch(count = CONTEST_COUNT) {
             let s = Number(SEED_CODE) % 2147483647;
             const rand = () => {
                 s = (s * 16807) % 2147483647;
                 return (s - 1) / 2147483646;
             };
-            const usedNumbers = new Set();
-            const pool = [];
-
-            for (let i = 0; i < 50; i++) pool.push({ type: 1, label: 'ميني كيك مجاني' });
-            for (let i = 0; i < 400; i++) pool.push({ type: 2, label: 'السحب الشهري 250,000 دينار' });
-            for (let i = 0; i < 50; i++) pool.push({ type: 3, label: 'جوائز فورية أخرى' });
-
-            for (let i = pool.length - 1; i > 0; i--) {
-                const j = Math.floor(rand() * (i + 1));
-                [pool[i], pool[j]] = [pool[j], pool[i]];
-            }
-
+            const usedCodes = new Set();
             const cardsObj = {};
-            pool.forEach((item, index) => {
-                let num;
+
+            for (let i = 0; i < count; i++) {
+                let code;
                 do {
-                    num = Math.floor(1000 + rand() * 9000);
-                } while (usedNumbers.has(num));
-                usedNumbers.add(num);
-                const code = `MUH-${num}`;
+                    const num = Math.floor(1000 + rand() * 90000);
+                    code = `MUH-${num}`;
+                } while (usedCodes.has(code));
+                usedCodes.add(code);
+
                 cardsObj[code] = {
-                    seq: index + 1,
+                    seq: i + 1,
                     code,
-                    type: item.type,
-                    label: item.label
+                    type: 2,
+                    label: CONTEST_LABEL
                 };
-            });
+            }
             return cardsObj;
         }
 
@@ -303,57 +283,74 @@
             return <div ref={ref} className="flex items-center justify-center"></div>;
         });
 
-        // تصميم بطاقة الستيكر (تتكيف تلقائياً مع حجم A4 الكامل عند الطباعة)
+        // تصميم بطاقة الستيكر المعدّل حسب الطلب
         const StickerCardContent = React.memo(({ card, baseUrl, isPrintA4 = false }) => {
             const cleanUrl = (baseUrl || '').trim();
             return (
                 <div className="modern-sticker">
-                    <div className={isPrintA4 ? 'a4-fill-body' : ''}>
-                        <div className={`bg-gradient-to-l from-[#5c1119] to-[#8d1a27] text-white rounded-2xl text-center border-2 border-[#e6be4c] shadow-sm ${isPrintA4 ? 'p-8 mb-6 border-4' : 'p-1.5 mb-2'}`}>
-                            <div className={`font-black text-[#ffe28a] ${isPrintA4 ? 'text-5xl leading-tight' : 'text-sm'}`}>حلويات الشهد خاتون</div>
-                            <div className={`font-bold text-[#fff6e5] ${isPrintA4 ? 'text-2xl mt-3' : 'text-[10px]'}`}>مسابقة وعروض العلب المميزة</div>
-                        </div>
-
-                        <div className={`grid grid-cols-3 ${isPrintA4 ? 'gap-5 mb-6' : 'gap-2 mb-2'}`}>
-                            <div className={`bg-white border-2 border-[#e5c373] rounded-2xl text-center font-extrabold text-[#5c1119] flex flex-col justify-center ${isPrintA4 ? 'p-6 text-xl min-h-[140px]' : 'p-1 text-[9px]'}`}>
-                                عرض خاص<strong className={`block text-[#9e1524] ${isPrintA4 ? 'text-3xl mt-3' : 'text-[10px]'}`}>ميني كيك</strong>
-                            </div>
-                            <div className={`bg-white border-2 border-[#e5c373] rounded-2xl text-center font-extrabold text-[#5c1119] flex flex-col justify-center ${isPrintA4 ? 'p-6 text-xl min-h-[140px]' : 'p-1 text-[9px]'}`}>
-                                اربح جائزة<strong className={`block text-[#9e1524] ${isPrintA4 ? 'text-3xl mt-3' : 'text-[10px]'}`}>250,000</strong>
-                            </div>
-                            <div className={`bg-white border-2 border-[#e5c373] rounded-2xl text-center font-extrabold text-[#5c1119] flex flex-col justify-center ${isPrintA4 ? 'p-6 text-xl min-h-[140px]' : 'p-1 text-[9px]'}`}>
-                                فرصة فورية<strong className={`block text-[#9e1524] ${isPrintA4 ? 'text-3xl mt-3' : 'text-[10px]'}`}>جوائز أخرى</strong>
+                    <div className={`flex flex-col justify-between flex-1 ${isPrintA4 ? 'a4-fill-body' : ''}`}>
+                        {/* الأعلى: حلويات الشهد خاتون */}
+                        <div className={`bg-gradient-to-l from-[#5c1119] to-[#8d1a27] text-white rounded-2xl text-center border-2 border-[#e6be4c] shadow-sm ${isPrintA4 ? 'py-10 px-6 mb-6 border-4' : 'py-3 px-2 mb-3'}`}>
+                            <div className={`font-black text-[#ffe28a] ${isPrintA4 ? 'text-6xl leading-tight' : 'text-lg'}`}>
+                                حلويات الشهد خاتون
                             </div>
                         </div>
 
-                        <div className={`flex items-center justify-between bg-white border-2 border-dashed border-[#c79b3b] rounded-3xl ${isPrintA4 ? 'p-8 mb-6 flex-1 gap-8 border-4' : 'p-2 mb-1.5 gap-3'}`}>
-                            <div className="flex-1 text-right">
-                                <div className={`font-black text-[#5c1119] ${isPrintA4 ? 'text-3xl mb-4 leading-snug' : 'text-[11px] mb-1.5'}`}>امسح الباركود واكتشف نتيجتك</div>
-                                <div className={`font-bold text-gray-600 ${isPrintA4 ? 'text-xl' : 'text-[9px]'}`}>رقم البطاقة:</div>
-                                <div className={`bg-[#fdf6e7] border-2 border-[#d4af37] text-[#3d090e] font-black text-center rounded-2xl ${isPrintA4 ? 'text-4xl py-5 px-6 mt-3 tracking-widest' : 'text-xs py-0.5 px-1.5 mt-1.5'}`} dir="ltr">
-                                    {card.code}
+                        {/* الوسط: امسح الكود للربح + QR Code كبير + بجانبه الرقم MUH-... */}
+                        <div className={`bg-white border-2 border-dashed border-[#c79b3b] rounded-3xl flex flex-col items-center justify-center flex-1 ${isPrintA4 ? 'p-10 mb-6 border-4' : 'p-3 mb-3'}`}>
+                            <div className={`font-black text-[#5c1119] text-center ${isPrintA4 ? 'text-5xl mb-10' : 'text-sm mb-3'}`}>
+                                امسح الكود للربح
+                            </div>
+
+                            <div className={`flex items-center justify-center w-full ${isPrintA4 ? 'gap-10 flex-row' : 'gap-2.5 flex-row'}`}>
+                                {/* QR Code بحجم كبير */}
+                                <div className={`${isPrintA4 ? 'w-[340px] h-[340px] p-4 border-4' : 'w-[125px] h-[125px] p-1.5 border-2'} flex-shrink-0 bg-white border-[#d4af37] rounded-2xl flex items-center justify-center shadow-sm`}>
+                                    <FastQRCode text={`${cleanUrl}?c=${card.code}`} size={isPrintA4 ? 305 : 112} />
+                                </div>
+
+                                {/* الرقم المخصص بجانبه (MUH-XXXX) */}
+                                <div className="flex-1 flex flex-col items-center justify-center text-center">
+                                    <div className={`font-bold text-[#6b4c35] ${isPrintA4 ? 'text-2xl mb-3' : 'text-[10px] mb-1'}`}>
+                                        رقم البطاقة:
+                                    </div>
+                                    <div
+                                        className={`bg-[#fdf6e7] border-2 border-[#d4af37] text-[#3d090e] font-black text-center rounded-2xl w-full shadow-inner ${isPrintA4 ? 'text-5xl py-6 px-4 tracking-widest border-4' : 'text-sm py-2 px-1 tracking-wide'}`}
+                                        dir="ltr"
+                                    >
+                                        {card.code}
+                                    </div>
                                 </div>
                             </div>
-                            <div className={`${isPrintA4 ? 'w-[240px] h-[240px] p-3 border-2' : 'w-[88px] h-[88px] p-1.5 border'} flex-shrink-0 bg-white border-gray-300 rounded-2xl flex items-center justify-center`}>
-                                <FastQRCode text={`${cleanUrl}?c=${card.code}`} size={isPrintA4 ? 215 : 78} />
+                        </div>
+
+                        {/* أسفل الوسط: رقم الهاتف للاستفسار وطلب الحلويات */}
+                        <div className={`bg-[#fdf6e7] border-2 border-[#d4af37] rounded-2xl text-center ${isPrintA4 ? 'py-6 px-6 mb-6 border-4' : 'py-2 px-2 mb-2.5'}`}>
+                            <div className={`font-extrabold text-[#5c1119] ${isPrintA4 ? 'text-3xl mb-2' : 'text-[10px] mb-0.5'}`}>
+                                للاستفسار وطلب الحلويات
+                            </div>
+                            <div className={`font-black text-[#8d1a27] tracking-wider ${isPrintA4 ? 'text-5xl' : 'text-sm'}`} dir="ltr">
+                                <i className={`fa-solid fa-phone ${isPrintA4 ? 'ml-3 text-4xl' : 'ml-1.5 text-xs'}`}></i>
+                                {FACTORY_PHONE}
                             </div>
                         </div>
                     </div>
 
-                    <div className={`font-amiri italic font-bold text-[#6b4c35] border-t-2 border-dashed border-[#e2c588] flex justify-center items-center ${isPrintA4 ? 'text-2xl pt-4 gap-4' : 'text-[10px] pt-2 gap-2'}`}>
-                        <span>مصمم التطبيق: مهند صباح</span>
+                    {/* الأسفل: مصمم التطبيق مهند صباح وعلامة الانستقرام والمعرف */}
+                    <div className={`font-amiri italic font-bold text-[#6b4c35] border-t-2 border-dashed border-[#e2c588] flex flex-wrap justify-center items-center ${isPrintA4 ? 'text-3xl pt-5 gap-4' : 'text-[10px] pt-2 gap-1.5'}`}>
+                        <span>مصمم التطبيق مهند صباح</span>
                         <span className="text-[#c79b3b]">•</span>
-                        <span className={`font-cairo not-italic font-extrabold text-[#5c1119] ${isPrintA4 ? 'text-2xl' : 'text-[9px]'}`} dir="ltr">07869991700</span>
+                        <span className="font-cairo not-italic font-extrabold text-[#5c1119] inline-flex items-center gap-1" dir="ltr">
+                            <i className="fa-brands fa-instagram"></i> {INSTA_HANDLE}
+                        </span>
                     </div>
                 </div>
             );
         });
 
-        // شاشة الزبون عند مسح الباركود
+        // شاشة الزبون عند مسح الباركود (تحويل مباشر للصورة 2 بدون تفاصيل)
         function CustomerScanView({ codeParam }) {
             const [status, setStatus] = useState('loading');
             const [cardData, setCardData] = useState(null);
-            const [redeemRecord, setRedeemRecord] = useState(null);
             const [imgAttempt, setImgAttempt] = useState(0);
 
             const extensions = ['jpeg', 'jpg', 'png', 'webp'];
@@ -372,24 +369,21 @@
                             return;
                         }
                         const card = cardSnap.val();
-                        setCardData(card);
+                        setCardData({ ...card, type: 2, label: CONTEST_LABEL });
                         setImgAttempt(0);
 
                         const redeemedSnap = await get(ref(db, `contest_redeemed/${codeParam}`));
                         if (redeemedSnap.exists()) {
-                            setRedeemRecord(redeemedSnap.val());
                             setStatus('used');
                             return;
                         }
 
                         const nowStr = new Date().toLocaleString('ar-IQ');
-                        const newRecord = {
+                        await set(ref(db, `contest_redeemed/${codeParam}`), {
                             code: codeParam,
-                            prize: card.label,
+                            prize: CONTEST_LABEL,
                             claimedAt: nowStr
-                        };
-                        await set(ref(db, `contest_redeemed/${codeParam}`), newRecord);
-                        setRedeemRecord(newRecord);
+                        });
                         setStatus('valid');
                     } catch (err) {
                         setStatus('invalid');
@@ -404,28 +398,33 @@
                 <div className="min-h-screen bg-[#1a0508] flex flex-col items-center justify-center p-4 text-center">
                     {status === 'loading' && (
                         <div className="text-amber-400 font-black text-lg animate-pulse">
-                            <i className="fa-solid fa-spinner fa-spin ml-2"></i> جاري التحقق من بطاقة الجائزة...
+                            <i className="fa-solid fa-spinner fa-spin ml-2"></i> جاري التحقق...
                         </div>
                     )}
 
                     {status === 'invalid' && (
-                        <div className="max-w-md w-full bg-[#33070d] border-2 border-amber-500 rounded-3xl p-8 shadow-2xl space-y-3">
+                        <div className="max-w-md w-full bg-[#33070d] border-2 border-amber-500 rounded-3xl p-8 shadow-2xl space-y-2">
                             <div className="text-amber-400 text-4xl"><i className="fa-solid fa-circle-exclamation"></i></div>
-                            <h2 className="text-xl font-black text-white">رمز البطاقة غير صالح أو تم حذفه</h2>
-                            <p className="text-sm text-gray-300">يرجى التأكد من مسح الباركود المطبوع على علب حلويات الشهد خاتون.</p>
+                            <h2 className="text-xl font-black text-white">رمز البطاقة غير صالح</h2>
                         </div>
                     )}
 
                     {status === 'used' && cardData && (
-                        <div className="max-w-md w-full bg-[#33070d] border-2 border-[#d4af37] rounded-3xl p-8 shadow-2xl space-y-3">
-                            <span className="inline-block bg-amber-500/20 text-amber-300 border border-amber-400 px-4 py-1 rounded-full text-xs font-extrabold">
-                                حلويات الشهد خاتون
-                            </span>
-                            <h2 className="text-2xl font-black text-white">تم التسجيل في القرعة سابقاً</h2>
-                            <div className="inline-block bg-[#fdf6e7] text-[#5c1119] font-black text-lg px-5 py-1.5 rounded-xl tracking-wider" dir="ltr">
-                                {cardData.code}
-                            </div>
-                            <p className="text-xs text-amber-100/80">تم استخدام هذا الرمز مسبقاً بتاريخ: {redeemRecord?.claimedAt}</p>
+                        <div className="relative w-full max-w-[420px] rounded-2xl overflow-hidden shadow-2xl border-2 border-[#d4af37] bg-[#2b070c]">
+                            {currentExt ? (
+                                <>
+                                    <img
+                                        key={`used-2-${currentExt}`}
+                                        src={`./2.${currentExt}`}
+                                        alt={CONTEST_LABEL}
+                                        className="w-full h-auto block"
+                                        onError={() => setImgAttempt(prev => prev + 1)}
+                                    />
+                                    <div className="overlay-type-2">{cardData.code}</div>
+                                </>
+                            ) : (
+                                <div className="p-8 text-white font-black text-lg">{CONTEST_LABEL}</div>
+                            )}
                         </div>
                     )}
 
@@ -434,29 +433,17 @@
                             {currentExt ? (
                                 <>
                                     <img
-                                        key={`${cardData.type}-${currentExt}`}
-                                        src={`./${cardData.type}.${currentExt}`}
-                                        alt="حلويات الشهد خاتون"
+                                        key={`valid-2-${currentExt}`}
+                                        src={`./2.${currentExt}`}
+                                        alt={CONTEST_LABEL}
                                         className="w-full h-auto block"
                                         onError={() => setImgAttempt(prev => prev + 1)}
                                     />
-                                    <div className={`overlay-type-${cardData.type}`}>{cardData.code}</div>
+                                    <div className="overlay-type-2">{cardData.code}</div>
                                 </>
                             ) : (
-                                <div className="p-8 space-y-3">
-                                    <div className="text-amber-400 text-3xl"><i className="fa-solid fa-gift"></i></div>
-                                    <div className="text-white font-black text-lg">حلويات الشهد خاتون</div>
-                                    <div className="bg-[#fdf6e7] text-[#5c1119] font-black text-lg px-4 py-1.5 rounded-xl inline-block" dir="ltr">
-                                        {cardData.code}
-                                    </div>
-                                    <p className="text-xs text-amber-200/80">
-                                        تعذر العثور على ملف الصورة ({cardData.type}.jpeg / .jpg / .png) بجوار الصفحة.
-                                    </p>
-                                </div>
+                                <div className="p-8 text-white font-black text-lg">{CONTEST_LABEL}</div>
                             )}
-                            <div className="p-4 bg-[#3d090e] text-amber-300 font-black text-base border-t border-amber-500/40">
-                                مبروك! نتيجتك: {cardData.label} ({cardData.code})
-                            </div>
                         </div>
                     )}
                 </div>
@@ -473,6 +460,8 @@
             const [activeTab, setActiveTab] = useState('pos');
             const [isPinModalOpen, setIsPinModalOpen] = useState(false);
             const [pendingTab, setPendingTab] = useState(null);
+            const [pinMode, setPinMode] = useState('tab'); // 'tab' | 'master'
+            const [isMasterUnlocked, setIsMasterUnlocked] = useState(false);
             const [enteredPin, setEnteredPin] = useState('');
             const [pinError, setPinError] = useState(false);
 
@@ -486,7 +475,6 @@
             const [contestRedeemed, setContestRedeemed] = useState({});
             const [contestSubTab, setContestSubTab] = useState('stickers');
             const [contestBaseUrl, setContestBaseUrl] = useState(window.location.href.split('?')[0]);
-            const [contestTypeFilter, setContestTypeFilter] = useState('all');
             const [contestPage, setContestPage] = useState(1);
             const [contestSearchCode, setContestSearchCode] = useState('');
             const [contestStatusFilter, setContestStatusFilter] = useState('all');
@@ -501,12 +489,14 @@
             const [selectedFactoryProduct, setSelectedFactoryProduct] = useState('');
             const [factoryQuantity, setFactoryQuantity] = useState('1');
             const [factoryPriceCustom, setFactoryPriceCustom] = useState('');
+            const [editingFactorySale, setEditingFactorySale] = useState(null);
             const [factorySearchName, setFactorySearchName] = useState('');
             const [factorySearchDate, setFactorySearchDate] = useState('');
 
             const [expenseAmount, setExpenseAmount] = useState('');
             const [expenseDetails, setExpenseDetails] = useState('');
             const [expenseDate, setExpenseDate] = useState(new Date().toISOString().split('T')[0]);
+            const [editingExpense, setEditingExpense] = useState(null);
 
             const [filterCategory, setFilterCategory] = useState('all');
             const [startDate, setStartDate] = useState('');
@@ -577,36 +567,42 @@
                 }
             }, []);
 
-            // تنظيف قائمة طباعة الكارتات بعد انتهاء الطباعة
             useEffect(() => {
-                const onAfterPrint = () => {
-                    setPrintCardsQueue([]);
-                };
+                const onAfterPrint = () => setPrintCardsQueue([]);
                 window.addEventListener('afterprint', onAfterPrint);
                 return () => window.removeEventListener('afterprint', onAfterPrint);
             }, []);
 
-            // طباعة الوصولات أو باركود المخزون بحجم A4
             const triggerA4Print = () => {
                 setPrintCardsQueue([]);
-                setTimeout(() => {
-                    window.print();
-                }, 250);
+                setTimeout(() => window.print(), 250);
             };
 
-            // طباعة كارتات المسابقة بحجم A4 كامل لكل كارت
             const triggerContestA4Print = (cardsList) => {
                 if (!cardsList || cardsList.length === 0) return;
                 setPrintCardsQueue(cardsList);
-                setTimeout(() => {
-                    window.print();
-                }, 400);
+                setTimeout(() => window.print(), 400);
+            };
+
+            const openMasterPinModal = () => {
+                if (isMasterUnlocked) {
+                    setIsMasterUnlocked(false);
+                    return;
+                }
+                setPinMode('master');
+                setPendingTab(null);
+                setEnteredPin('');
+                setPinError(false);
+                setIsPinModalOpen(true);
             };
 
             const handleTabChangeRequest = (tabName) => {
                 if (tabName === 'pos' || tabName === 'factory' || tabName === 'expenses') {
                     setActiveTab(tabName);
+                } else if (isMasterUnlocked) {
+                    setActiveTab(tabName);
                 } else {
+                    setPinMode('tab');
                     setPendingTab(tabName);
                     setEnteredPin('');
                     setPinError(false);
@@ -617,7 +613,10 @@
             const handlePinSubmit = (e) => {
                 e.preventDefault();
                 if (enteredPin === SECURITY_PIN) {
-                    setActiveTab(pendingTab);
+                    setIsMasterUnlocked(true);
+                    if (pinMode === 'tab' && pendingTab) {
+                        setActiveTab(pendingTab);
+                    }
                     setIsPinModalOpen(false);
                     setPendingTab(null);
                     setEnteredPin('');
@@ -627,21 +626,24 @@
                 }
             };
 
-            // ================= دوال المسابقة والستيكرات =================
-            const handleGenerate500Cards = () => {
+            // ================= دوال المسابقة والستيكرات (1000 كارت -> قرعة 250 ألف) =================
+            const handleGenerate1000Cards = () => {
                 if (contestCards.length > 0) {
-                    if (!confirm('يوجد بطاقات مولدة حالياً. هل تريد استبدالها وتوليد 500 بطاقة جديدة؟')) return;
+                    if (!confirm('يوجد بطاقات مولدة حالياً. هل تريد استبدالها وتوليد 1000 كارت جديد دفعة واحدة؟')) return;
                 }
-                const newBatch = generateContestBatch();
+                const newBatch = generateContestBatch(CONTEST_COUNT);
                 if (window.firebaseDB) {
                     const { db, ref, set } = window.firebaseDB;
-                    set(ref(db, 'contest_cards'), newBatch);
-                    setContestPage(1);
+                    set(ref(db, 'contest_cards'), newBatch).then(() => {
+                        setContestPage(1);
+                        alert('تم توليد 1000 كارت مسابقة (قرعة 250 ألف) بنجاح.');
+                    });
                 }
             };
 
             const handleDeleteAllContestBarcodes = () => {
-                if (!confirm('تحذير: هل أنت متأكد من حذف كل الباركود (الـ 500 بطاقة وسجل القرعة) نهائياً من قاعدة البيانات؟')) return;
+                if (!isMasterUnlocked) return alert('يرجى فتح الرمز الرئيسي أولاً.');
+                if (!confirm('تحذير: هل أنت متأكد من حذف كل الباركود وسجل القرعة نهائياً من قاعدة البيانات؟')) return;
                 if (window.firebaseDB) {
                     const { db, ref, remove } = window.firebaseDB;
                     Promise.all([
@@ -657,17 +659,14 @@
             };
 
             const handleUnlockContestCode = (code) => {
+                if (!isMasterUnlocked) return;
                 if (window.firebaseDB) {
-                    const { db, ref, remove } = window.firebaseDB;
-                    remove(ref(db, `contest_redeemed/${code}`));
+                    window.firebaseDB.remove(window.firebaseDB.ref(window.firebaseDB.db, `contest_redeemed/${code}`));
                 }
             };
 
             const handleExportContestExcel = () => {
-                if (contestCards.length === 0) {
-                    alert('لا توجد بطاقات لتصديرها!');
-                    return;
-                }
+                if (contestCards.length === 0) return alert('لا توجد بطاقات لتصديرها!');
                 const cleanUrl = contestBaseUrl.trim();
                 const rows = contestCards.map(c => {
                     const rec = contestRedeemed[c.code];
@@ -675,7 +674,7 @@
                         'التسلسل': c.seq,
                         'رمز البطاقة': c.code,
                         'رمز التوليد': SEED_CODE,
-                        'نوع الجائزة': c.label,
+                        'نوع القرعة': CONTEST_LABEL,
                         'حالة البطاقة': rec ? 'تم التسجيل في القرعة سابقاً' : 'متاحة',
                         'تاريخ التسجيل': rec ? rec.claimedAt : '',
                         'رابط الباركود المباشر': `${cleanUrl}?c=${c.code}`
@@ -684,29 +683,22 @@
                 const worksheet = XLSX.utils.json_to_sheet(rows);
                 const workbook = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(workbook, worksheet, `سجل_${SEED_CODE}`);
-                XLSX.writeFile(workbook, `سجل_مسابقة_الشهد_خاتون_${SEED_CODE}.xlsx`);
+                XLSX.writeFile(workbook, `سجل_مسابقة_الشهد_خاتون_1000.xlsx`);
             };
 
-            const filteredContestCards = useMemo(() => {
-                return contestCards.filter(c => {
-                    if (contestTypeFilter !== 'all' && String(c.type) !== contestTypeFilter) return false;
-                    return true;
-                });
-            }, [contestCards, contestTypeFilter]);
-
-            const totalContestPages = Math.max(1, Math.ceil(filteredContestCards.length / ITEMS_PER_PAGE));
+            const totalContestPages = Math.max(1, Math.ceil(contestCards.length / ITEMS_PER_PAGE));
 
             const visibleContestCards = useMemo(() => {
                 const start = (contestPage - 1) * ITEMS_PER_PAGE;
-                return filteredContestCards.slice(start, start + ITEMS_PER_PAGE);
-            }, [filteredContestCards, contestPage]);
+                return contestCards.slice(start, start + ITEMS_PER_PAGE);
+            }, [contestCards, contestPage]);
 
             const filteredContestLogs = useMemo(() => {
                 return contestCards.filter(c => {
                     const isUsed = Boolean(contestRedeemed[c.code]);
                     if (contestStatusFilter === 'used' && !isUsed) return false;
                     if (contestStatusFilter === 'available' && isUsed) return false;
-                    if (contestSearchCode && !c.code.includes(contestSearchCode.toUpperCase()) && !c.label.includes(contestSearchCode)) return false;
+                    if (contestSearchCode && !c.code.includes(contestSearchCode.toUpperCase()) && !CONTEST_LABEL.includes(contestSearchCode)) return false;
                     return true;
                 });
             }, [contestCards, contestRedeemed, contestStatusFilter, contestSearchCode]);
@@ -726,10 +718,7 @@
 
             const addOrIncrementProductDirectly = (product) => {
                 if (!product) return;
-                if (product.stock <= 0) {
-                    alert('عذراً، هذا المنتج نفد من المخزون!');
-                    return;
-                }
+                if (product.stock <= 0) return alert('عذراً، هذا المنتج نفد من المخزون!');
                 const cat = categories.find(c => c.id === product.category);
                 const type = cat ? (cat.type || 'weight') : 'weight';
                 const baseCost = product.costPrice || 0;
@@ -817,7 +806,8 @@
                 setCart([]);
             };
 
-            const handleAddFactorySale = (e) => {
+            // مبيعات المعمل (إضافة + تعديل + حذف مقفول بالرمز الرئيسي)
+            const handleAddOrUpdateFactorySale = (e) => {
                 e.preventDefault();
                 if (!selectedFactoryProduct) return alert('الرجاء اختيار مادة من المخزن!');
                 const prod = products.find(p => p.id === parseInt(selectedFactoryProduct));
@@ -825,21 +815,41 @@
                 const qty = parseFloat(factoryQuantity) || 0;
                 const price = factoryPriceCustom !== '' ? parseFloat(factoryPriceCustom) : (prod.factoryPrice || prod.price);
                 if (qty <= 0 || price <= 0) return alert('يرجى إدخال كمية وسعر صالحين!');
-                if (prod.stock < qty) return alert(`الكمية المتاحة بالمخزن فقط: ${prod.stock}`);
 
-                const now = new Date();
-                const newSale = {
-                    id: `FAC-${Date.now().toString().slice(-4)}`,
-                    productId: prod.id, productName: prod.name,
-                    quantity: qty, price, total: qty * price,
-                    date: now.toLocaleString('ar-IQ'),
-                    rawDate: now.toISOString().split('T')[0]
-                };
+                if (editingFactorySale) {
+                    if (!isMasterUnlocked) return alert('يرجى فتح الرمز الرئيسي لتعديل مبيعات المعمل.');
+                    const diffQty = qty - editingFactorySale.quantity;
+                    if (diffQty > 0 && prod.stock < diffQty) return alert(`الكمية المتاحة بالمخزن غير كافية (${prod.stock})`);
 
-                if (window.firebaseDB) {
-                    const { db, ref, set } = window.firebaseDB;
-                    set(ref(db, `factorySales/${newSale.id}`), newSale);
-                    set(ref(db, `products/${prod.id}`), { ...prod, stock: prod.stock - qty });
+                    const updatedSale = {
+                        ...editingFactorySale,
+                        productId: prod.id,
+                        productName: prod.name,
+                        quantity: qty,
+                        price,
+                        total: qty * price
+                    };
+                    if (window.firebaseDB) {
+                        const { db, ref, set } = window.firebaseDB;
+                        set(ref(db, `factorySales/${updatedSale.id}`), updatedSale);
+                        set(ref(db, `products/${prod.id}`), { ...prod, stock: Math.max(0, prod.stock - diffQty) });
+                    }
+                    setEditingFactorySale(null);
+                } else {
+                    if (prod.stock < qty) return alert(`الكمية المتاحة بالمخزن فقط: ${prod.stock}`);
+                    const now = new Date();
+                    const newSale = {
+                        id: `FAC-${Date.now().toString().slice(-4)}`,
+                        productId: prod.id, productName: prod.name,
+                        quantity: qty, price, total: qty * price,
+                        date: now.toLocaleString('ar-IQ'),
+                        rawDate: now.toISOString().split('T')[0]
+                    };
+                    if (window.firebaseDB) {
+                        const { db, ref, set } = window.firebaseDB;
+                        set(ref(db, `factorySales/${newSale.id}`), newSale);
+                        set(ref(db, `products/${prod.id}`), { ...prod, stock: prod.stock - qty });
+                    }
                 }
 
                 setSelectedFactoryProduct('');
@@ -847,30 +857,76 @@
                 setFactoryPriceCustom('');
             };
 
-            const handleAddExpense = (e) => {
+            const startEditFactorySale = (sale) => {
+                if (!isMasterUnlocked) return;
+                setEditingFactorySale(sale);
+                setSelectedFactoryProduct(String(sale.productId));
+                setFactoryQuantity(String(sale.quantity));
+                setFactoryPriceCustom(String(sale.price));
+            };
+
+            const handleDeleteFactorySale = (sale) => {
+                if (!isMasterUnlocked) return;
+                if (!confirm('هل تريد حذف حركة مبيعات المعمل هذه وإرجاع الكمية للمخزون؟')) return;
+                if (window.firebaseDB) {
+                    const { db, ref, remove, set } = window.firebaseDB;
+                    remove(ref(db, `factorySales/${sale.id}`));
+                    const prod = products.find(p => p.id === sale.productId);
+                    if (prod) set(ref(db, `products/${prod.id}`), { ...prod, stock: prod.stock + sale.quantity });
+                }
+            };
+
+            // الصرفيات (إضافة + تعديل + حذف مقفول بالرمز الرئيسي)
+            const handleAddOrUpdateExpense = (e) => {
                 e.preventDefault();
                 const amt = parseFloat(expenseAmount);
                 if (!amt || amt <= 0 || !expenseDetails.trim()) return alert('يرجى إدخال المبلغ وتفاصيل الصرف!');
-                const newExpense = {
-                    id: `EXP-${Date.now().toString().slice(-4)}`,
-                    amount: amt, details: expenseDetails.trim(),
-                    date: expenseDate, rawDate: expenseDate
-                };
-                if (window.firebaseDB) {
-                    const { db, ref, set } = window.firebaseDB;
-                    set(ref(db, `expenses/${newExpense.id}`), newExpense);
+
+                if (editingExpense) {
+                    if (!isMasterUnlocked) return alert('يرجى فتح الرمز الرئيسي لتعديل الصرفيات.');
+                    const updatedExpense = { ...editingExpense, amount: amt, details: expenseDetails.trim(), date: expenseDate, rawDate: expenseDate };
+                    if (window.firebaseDB) {
+                        window.firebaseDB.set(window.firebaseDB.ref(window.firebaseDB.db, `expenses/${updatedExpense.id}`), updatedExpense);
+                    }
+                    setEditingExpense(null);
+                } else {
+                    const newExpense = {
+                        id: `EXP-${Date.now().toString().slice(-4)}`,
+                        amount: amt, details: expenseDetails.trim(),
+                        date: expenseDate, rawDate: expenseDate
+                    };
+                    if (window.firebaseDB) {
+                        window.firebaseDB.set(window.firebaseDB.ref(window.firebaseDB.db, `expenses/${newExpense.id}`), newExpense);
+                    }
                 }
                 setExpenseAmount('');
                 setExpenseDetails('');
             };
 
+            const startEditExpense = (exp) => {
+                if (!isMasterUnlocked) return;
+                setEditingExpense(exp);
+                setExpenseAmount(String(exp.amount));
+                setExpenseDetails(exp.details);
+                setExpenseDate(exp.rawDate || exp.date);
+            };
+
             const handleDeleteExpense = (id) => {
+                if (!isMasterUnlocked) return;
                 if (confirm('هل تريد حذف هذه الصرفية؟') && window.firebaseDB) {
                     window.firebaseDB.remove(window.firebaseDB.ref(window.firebaseDB.db, `expenses/${id}`));
                 }
             };
 
+            const handleDeleteOrder = (orderId) => {
+                if (!isMasterUnlocked) return;
+                if (confirm('هل تريد حذف فاتورة المبيعات هذه نهائياً؟') && window.firebaseDB) {
+                    window.firebaseDB.remove(window.firebaseDB.ref(window.firebaseDB.db, `orders/${orderId}`));
+                }
+            };
+
             const handleSaveCategory = (catData) => {
+                if (!isMasterUnlocked) return;
                 const catId = editingCategory ? editingCategory.id : 'cat_' + Date.now();
                 if (window.firebaseDB) {
                     window.firebaseDB.set(window.firebaseDB.ref(window.firebaseDB.db, `categories/${catId}`), { ...catData, id: catId });
@@ -880,6 +936,7 @@
             };
 
             const handleDeleteCategory = (catId) => {
+                if (!isMasterUnlocked) return;
                 if (products.some(p => p.category === catId)) return alert('لا يمكن حذف قسم يحتوي على منتجات.');
                 if (confirm('هل أنت متأكد من الحذف؟') && window.firebaseDB) {
                     window.firebaseDB.remove(window.firebaseDB.ref(window.firebaseDB.db, `categories/${catId}`));
@@ -887,6 +944,7 @@
             };
 
             const handleSaveProduct = (prodData) => {
+                if (!isMasterUnlocked) return;
                 const prodId = editingProduct ? editingProduct.id : Date.now();
                 if (window.firebaseDB) {
                     window.firebaseDB.set(window.firebaseDB.ref(window.firebaseDB.db, `products/${prodId}`), { ...prodData, id: prodId });
@@ -896,6 +954,7 @@
             };
 
             const handleDeleteProduct = (id) => {
+                if (!isMasterUnlocked) return;
                 if (confirm('هل تريد حذف هذا المنتج نهائياً؟') && window.firebaseDB) {
                     window.firebaseDB.remove(window.firebaseDB.ref(window.firebaseDB.db, `products/${id}`));
                 }
@@ -965,11 +1024,16 @@
                                     </div>
                                     <div>
                                         <h1 className="text-sm sm:text-base font-black text-white">حلويات ومرطبات الشهد خاتون</h1>
-                                        <p className="text-[11px] text-emerald-400 font-bold">نظام الكاشير، المعمل، والمسابقات</p>
+                                        <p className="text-[11px] text-emerald-400 font-bold" dir="ltr">{FACTORY_PHONE}</p>
                                     </div>
                                 </div>
 
                                 <div className="flex items-center gap-2 flex-wrap">
+                                    <button onClick={openMasterPinModal} className={`px-3 py-1.5 rounded-xl text-xs font-black shadow flex items-center gap-1 ${isMasterUnlocked ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-rose-700 hover:bg-rose-600 text-white'}`}>
+                                        <i className={`fa-solid ${isMasterUnlocked ? 'fa-lock-open' : 'fa-key'}`}></i>
+                                        {isMasterUnlocked ? 'قفل الرمز الرئيسي' : 'الرمز الرئيسي'}
+                                    </button>
+
                                     <button onClick={() => alert('تم إرسال إشارة فتح درج النقود بنجاح.')} className="px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-black shadow flex items-center gap-1">
                                         <i className="fa-solid fa-cash-register"></i> فتح الصندوق
                                     </button>
@@ -1112,15 +1176,15 @@
                                     <div className="max-w-6xl mx-auto space-y-6">
                                         <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D]">
                                             <h2 className="text-base font-black text-white mb-4 flex items-center gap-2">
-                                                <i className="fa-solid fa-industry text-pink-500"></i> مبيعات المعمل (أسعار مستقلة)
+                                                <i className="fa-solid fa-industry text-pink-500"></i> {editingFactorySale ? `تعديل مبيعات المعمل (${editingFactorySale.id})` : 'مبيعات المعمل (أسعار مستقلة)'}
                                             </h2>
-                                            <form onSubmit={handleAddFactorySale} className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
+                                            <form onSubmit={handleAddOrUpdateFactorySale} className="grid grid-cols-1 sm:grid-cols-4 gap-3.5">
                                                 <div>
                                                     <label className="block text-xs font-extrabold text-gray-300 mb-1">المادة من المخزن</label>
                                                     <select value={selectedFactoryProduct} onChange={e => {
                                                         setSelectedFactoryProduct(e.target.value);
                                                         const p = products.find(prod => prod.id === parseInt(e.target.value));
-                                                        if (p) setFactoryPriceCustom(p.factoryPrice !== undefined ? p.factoryPrice : p.price);
+                                                        if (p && !editingFactorySale) setFactoryPriceCustom(p.factoryPrice !== undefined ? p.factoryPrice : p.price);
                                                     }} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-bold">
                                                         <option value="">-- اختر مادة --</option>
                                                         {products.map(p => <option key={p.id} value={p.id}>{p.name} (المتوفر: {p.stock})</option>)}
@@ -1134,8 +1198,13 @@
                                                     <label className="block text-xs font-extrabold text-gray-300 mb-1">سعر المعمل</label>
                                                     <input type="number" value={factoryPriceCustom} onChange={e => setFactoryPriceCustom(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-pink-400 font-black" />
                                                 </div>
-                                                <div className="flex items-end">
-                                                    <button type="submit" className="w-full bg-pink-600 hover:bg-pink-500 text-white font-black py-2 rounded-xl text-xs">إضافة مبيعات المعمل</button>
+                                                <div className="flex items-end gap-2">
+                                                    <button type="submit" className="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-black py-2 rounded-xl text-xs">
+                                                        {editingFactorySale ? 'حفظ التعديل' : 'إضافة مبيعات المعمل'}
+                                                    </button>
+                                                    {editingFactorySale && (
+                                                        <button type="button" onClick={() => { setEditingFactorySale(null); setSelectedFactoryProduct(''); setFactoryQuantity('1'); setFactoryPriceCustom(''); }} className="px-3 bg-[#333] text-gray-200 rounded-xl text-xs font-bold">إلغاء</button>
+                                                    )}
                                                 </div>
                                             </form>
                                         </div>
@@ -1158,6 +1227,7 @@
                                                             <th className="p-3">سعر المعمل</th>
                                                             <th className="p-3">الإجمالي</th>
                                                             <th className="p-3">التاريخ</th>
+                                                            {isMasterUnlocked && <th className="p-3 text-center">إجراءات</th>}
                                                         </tr>
                                                     </thead>
                                                     <tbody className="divide-y divide-[#2D2D2D]">
@@ -1169,6 +1239,12 @@
                                                                 <td className="p-3 font-bold">{sale.price.toLocaleString()} د.ع</td>
                                                                 <td className="p-3 font-black text-emerald-400">{sale.total.toLocaleString()} د.ع</td>
                                                                 <td className="p-3 text-gray-400">{sale.date}</td>
+                                                                {isMasterUnlocked && (
+                                                                    <td className="p-3 text-center space-x-1.5 space-x-reverse">
+                                                                        <button onClick={() => startEditFactorySale(sale)} className="px-2.5 py-1 bg-blue-950/60 text-blue-400 rounded-lg font-bold">تعديل</button>
+                                                                        <button onClick={() => handleDeleteFactorySale(sale)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
+                                                                    </td>
+                                                                )}
                                                             </tr>
                                                         ))}
                                                     </tbody>
@@ -1185,9 +1261,9 @@
                                     <div className="max-w-4xl mx-auto space-y-6">
                                         <div className="bg-[#1E1E1E] p-5 rounded-2xl border border-[#2D2D2D]">
                                             <h2 className="text-base font-black text-white mb-4 flex items-center gap-2">
-                                                <i className="fa-solid fa-wallet text-pink-500"></i> تسجيل المصروفات النقدية
+                                                <i className="fa-solid fa-wallet text-pink-500"></i> {editingExpense ? `تعديل مصروف (${editingExpense.id})` : 'تسجيل المصروفات النقدية'}
                                             </h2>
-                                            <form onSubmit={handleAddExpense} className="space-y-3">
+                                            <form onSubmit={handleAddOrUpdateExpense} className="space-y-3">
                                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                                     <div>
                                                         <label className="block text-xs font-extrabold text-gray-300 mb-1">المبلغ المصروف (د.ع)</label>
@@ -1202,7 +1278,14 @@
                                                     <label className="block text-xs font-extrabold text-gray-300 mb-1">بيان الصرف</label>
                                                     <input type="text" value={expenseDetails} onChange={e => setExpenseDetails(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white" placeholder="تفاصيل الصرف..." />
                                                 </div>
-                                                <button type="submit" className="w-full bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs">حفظ المصروف</button>
+                                                <div className="flex gap-2">
+                                                    <button type="submit" className="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs">
+                                                        {editingExpense ? 'حفظ التعديل' : 'حفظ المصروف'}
+                                                    </button>
+                                                    {editingExpense && (
+                                                        <button type="button" onClick={() => { setEditingExpense(null); setExpenseAmount(''); setExpenseDetails(''); }} className="px-4 bg-[#333] text-gray-200 rounded-xl text-xs font-bold">إلغاء</button>
+                                                    )}
+                                                </div>
                                             </form>
                                         </div>
 
@@ -1214,7 +1297,7 @@
                                                         <th className="p-3">البيان</th>
                                                         <th className="p-3">المبلغ</th>
                                                         <th className="p-3">التاريخ</th>
-                                                        <th className="p-3 text-center">حذف</th>
+                                                        {isMasterUnlocked && <th className="p-3 text-center">إجراءات</th>}
                                                     </tr>
                                                 </thead>
                                                 <tbody className="divide-y divide-[#2D2D2D]">
@@ -1224,9 +1307,12 @@
                                                             <td className="p-3 font-bold text-white">{exp.details}</td>
                                                             <td className="p-3 font-black text-red-400">{exp.amount.toLocaleString()} د.ع</td>
                                                             <td className="p-3 text-gray-400">{exp.date}</td>
-                                                            <td className="p-3 text-center">
-                                                                <button onClick={() => handleDeleteExpense(exp.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
-                                                            </td>
+                                                            {isMasterUnlocked && (
+                                                                <td className="p-3 text-center space-x-1.5 space-x-reverse">
+                                                                    <button onClick={() => startEditExpense(exp)} className="px-2.5 py-1 bg-blue-950/60 text-blue-400 rounded-lg font-bold">تعديل</button>
+                                                                    <button onClick={() => handleDeleteExpense(exp.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
+                                                                </td>
+                                                            )}
                                                         </tr>
                                                     ))}
                                                 </tbody>
@@ -1242,7 +1328,9 @@
                                     <div className="max-w-5xl mx-auto space-y-5">
                                         <div className="flex justify-between items-center bg-[#1E1E1E] p-4 rounded-2xl border border-[#2D2D2D]">
                                             <h2 className="text-base font-black text-white">إدارة الأقسام</h2>
-                                            <button onClick={() => { setEditingCategory(null); setIsCategoryModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة قسم</button>
+                                            {isMasterUnlocked && (
+                                                <button onClick={() => { setEditingCategory(null); setIsCategoryModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة قسم</button>
+                                            )}
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                             {categories.map(cat => (
@@ -1251,10 +1339,12 @@
                                                         <h3 className="font-black text-white text-sm">{cat.name}</h3>
                                                         <span className="text-[11px] text-pink-400 font-bold">{cat.type === 'piece' ? 'نظام القطع' : 'نظام الأوزان'}</span>
                                                     </div>
-                                                    <div className="flex gap-1.5">
-                                                        <button onClick={() => { setEditingCategory(cat); setIsCategoryModalOpen(true); }} className="px-3 py-1 bg-blue-950/60 text-blue-400 rounded-lg text-xs font-bold">تعديل</button>
-                                                        <button onClick={() => handleDeleteCategory(cat.id)} className="px-3 py-1 bg-red-950/60 text-red-400 rounded-lg text-xs font-bold">حذف</button>
-                                                    </div>
+                                                    {isMasterUnlocked && (
+                                                        <div className="flex gap-1.5">
+                                                            <button onClick={() => { setEditingCategory(cat); setIsCategoryModalOpen(true); }} className="px-3 py-1 bg-blue-950/60 text-blue-400 rounded-lg text-xs font-bold">تعديل</button>
+                                                            <button onClick={() => handleDeleteCategory(cat.id)} className="px-3 py-1 bg-red-950/60 text-red-400 rounded-lg text-xs font-bold">حذف</button>
+                                                        </div>
+                                                    )}
                                                 </div>
                                             ))}
                                         </div>
@@ -1270,7 +1360,9 @@
                                             <h2 className="text-base font-black text-white">إدارة المخزون والأسعار</h2>
                                             <div className="flex gap-2">
                                                 <button onClick={() => setBarcodeModalProduct('ALL')} className="bg-purple-600 text-white font-black px-4 py-2 rounded-xl text-xs">طباعة باركود الكل (A4)</button>
-                                                <button onClick={() => { setEditingProduct(null); setIsProductModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة منتج</button>
+                                                {isMasterUnlocked && (
+                                                    <button onClick={() => { setEditingProduct(null); setIsProductModalOpen(true); }} className="bg-pink-600 text-white font-black px-4 py-2 rounded-xl text-xs">+ إضافة منتج</button>
+                                                )}
                                             </div>
                                         </div>
                                         <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] overflow-x-auto">
@@ -1297,8 +1389,12 @@
                                                             <td className="p-3 font-bold">{prod.stock}</td>
                                                             <td className="p-3 text-center space-x-1.5 space-x-reverse">
                                                                 <button onClick={() => setBarcodeModalProduct(prod)} className="px-2.5 py-1 bg-purple-950/60 text-purple-300 rounded-lg"><i className="fa-solid fa-barcode"></i></button>
-                                                                <button onClick={() => { setEditingProduct(prod); setIsProductModalOpen(true); }} className="px-2.5 py-1 bg-blue-950/60 text-blue-400 rounded-lg font-bold">تعديل</button>
-                                                                <button onClick={() => handleDeleteProduct(prod.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
+                                                                {isMasterUnlocked && (
+                                                                    <>
+                                                                        <button onClick={() => { setEditingProduct(prod); setIsProductModalOpen(true); }} className="px-2.5 py-1 bg-blue-950/60 text-blue-400 rounded-lg font-bold">تعديل</button>
+                                                                        <button onClick={() => handleDeleteProduct(prod.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
+                                                                    </>
+                                                                )}
                                                             </td>
                                                         </tr>
                                                     ))}
@@ -1316,7 +1412,7 @@
                                         <div className="bg-gradient-to-l from-[#3d090e] to-[#1E1E1E] p-5 rounded-2xl border border-amber-500/40 flex flex-wrap justify-between items-center gap-4">
                                             <div>
                                                 <h2 className="text-base sm:text-lg font-black text-amber-300 flex items-center gap-2">
-                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات الذكية ({SEED_CODE}) - طباعة بحجم A4
+                                                    <i className="fa-solid fa-gift"></i> نظام مسابقة العلب والستيكرات الذكية ({SEED_CODE}) - {CONTEST_LABEL}
                                                 </h2>
                                                 <p className="text-xs text-gray-300 mt-1">
                                                     مرتبط بقاعدة البيانات السحابية | البطاقات المولدة: <strong className="text-white">{contestCards.length}</strong> | المستخدمة: <strong className="text-emerald-400">{Object.keys(contestRedeemed).length}</strong>
@@ -1341,21 +1437,20 @@
                                                             <input type="text" value={contestBaseUrl} onChange={e => setContestBaseUrl(e.target.value)} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-mono" dir="ltr" />
                                                         </div>
                                                         <div>
-                                                            <label className="block text-xs font-bold text-gray-400 mb-1">تصفية نوع الجائزة:</label>
-                                                            <select value={contestTypeFilter} onChange={e => { setContestTypeFilter(e.target.value); setContestPage(1); }} className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-white font-bold">
-                                                                <option value="all">جميع البطاقات ({contestCards.length})</option>
-                                                                <option value="1">ميني كيك مجاني (50)</option>
-                                                                <option value="2">السحب الشهري 250,000 دينار (400)</option>
-                                                                <option value="3">جوائز فورية أخرى (50)</option>
-                                                            </select>
+                                                            <label className="block text-xs font-bold text-gray-400 mb-1">نوع القرعة:</label>
+                                                            <div className="w-full bg-[#252525] border border-[#333] rounded-xl px-3 py-2 text-xs text-amber-300 font-black">
+                                                                {CONTEST_LABEL} (1000 كارت - صورة 2)
+                                                            </div>
                                                         </div>
                                                         <div className="flex flex-wrap items-end gap-2">
-                                                            <button onClick={handleGenerate500Cards} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 px-3 rounded-xl text-xs">
-                                                                <i className="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد 500 باركود
+                                                            <button onClick={handleGenerate1000Cards} className="flex-1 bg-emerald-600 hover:bg-emerald-500 text-white font-black py-2 px-3 rounded-xl text-xs">
+                                                                <i className="fa-solid fa-wand-magic-sparkles ml-1"></i> توليد 1000 كارت
                                                             </button>
-                                                            <button onClick={handleDeleteAllContestBarcodes} disabled={contestCards.length === 0} className="bg-red-700 hover:bg-red-600 disabled:opacity-40 text-white font-black py-2 px-3 rounded-xl text-xs">
-                                                                <i className="fa-solid fa-trash-can ml-1"></i> حذف كل الباركود
-                                                            </button>
+                                                            {isMasterUnlocked && (
+                                                                <button onClick={handleDeleteAllContestBarcodes} disabled={contestCards.length === 0} className="bg-red-700 hover:bg-red-600 disabled:opacity-40 text-white font-black py-2 px-3 rounded-xl text-xs">
+                                                                    <i className="fa-solid fa-trash-can ml-1"></i> حذف كل الباركود
+                                                                </button>
+                                                            )}
                                                         </div>
                                                     </div>
 
@@ -1365,8 +1460,8 @@
                                                                 <button onClick={() => triggerContestA4Print(visibleContestCards)} className="bg-amber-600 hover:bg-amber-500 text-white font-black px-4 py-2 rounded-xl text-xs">
                                                                     <i className="fa-solid fa-print ml-1"></i> طباعة الصفحة الحالية A4 ({visibleContestCards.length})
                                                                 </button>
-                                                                <button onClick={() => triggerContestA4Print(filteredContestCards)} className="bg-purple-600 hover:bg-purple-500 text-white font-black px-4 py-2 rounded-xl text-xs">
-                                                                    <i className="fa-solid fa-layer-group ml-1"></i> طباعة كل الكارتات A4 ({filteredContestCards.length})
+                                                                <button onClick={() => triggerContestA4Print(contestCards)} className="bg-purple-600 hover:bg-purple-500 text-white font-black px-4 py-2 rounded-xl text-xs">
+                                                                    <i className="fa-solid fa-layer-group ml-1"></i> طباعة كل الكارتات A4 ({contestCards.length})
                                                                 </button>
                                                                 <button onClick={handleExportContestExcel} className="bg-blue-600 hover:bg-blue-500 text-white font-black px-4 py-2 rounded-xl text-xs">
                                                                     <i className="fa-solid fa-file-excel ml-1"></i> تصدير Excel
@@ -1386,7 +1481,7 @@
                                                     <div className="bg-[#1E1E1E] border border-[#2D2D2D] rounded-2xl p-12 text-center space-y-3">
                                                         <i className="fa-solid fa-qrcode text-5xl text-gray-600"></i>
                                                         <h3 className="text-base font-black text-gray-300">لا توجد باركودات مسابقة مولدة حالياً</h3>
-                                                        <p className="text-xs text-gray-500">اضغط على زر "توليد 500 باركود" لإنشاء دفعة جديدة وحفظها في قاعدة البيانات.</p>
+                                                        <p className="text-xs text-gray-500">اضغط على زر "توليد 1000 كارت" لإنشاء دفعة جديدة وحفظها في قاعدة البيانات.</p>
                                                     </div>
                                                 ) : (
                                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -1395,8 +1490,8 @@
                                                                 <StickerCardContent card={card} baseUrl={contestBaseUrl} isPrintA4={false} />
                                                                 <div className="flex justify-between items-center bg-[#1E1E1E] px-2.5 py-1.5 rounded-lg border border-[#2D2D2D] text-[11px]">
                                                                     <span className="text-gray-400 font-bold">#{card.seq}</span>
-                                                                    <span className={`px-2 py-0.5 rounded font-bold ${card.type === 1 ? 'bg-red-950 text-red-300' : card.type === 2 ? 'bg-amber-950 text-amber-300' : 'bg-emerald-950 text-emerald-300'}`}>
-                                                                        {card.label}
+                                                                    <span className="px-2 py-0.5 rounded font-bold bg-amber-950 text-amber-300">
+                                                                        {CONTEST_LABEL}
                                                                     </span>
                                                                     <div className="flex items-center gap-2">
                                                                         <button onClick={() => triggerContestA4Print([card])} className="text-amber-400 hover:underline font-bold">طباعة A4</button>
@@ -1423,7 +1518,9 @@
                                                     </div>
                                                     <div className="flex gap-2">
                                                         <button onClick={handleExportContestExcel} className="bg-blue-600 text-white font-black px-4 py-2 rounded-xl text-xs">تصدير Excel</button>
-                                                        <button onClick={handleDeleteAllContestBarcodes} className="bg-red-700 text-white font-black px-4 py-2 rounded-xl text-xs">حذف كل الباركود</button>
+                                                        {isMasterUnlocked && (
+                                                            <button onClick={handleDeleteAllContestBarcodes} className="bg-red-700 text-white font-black px-4 py-2 rounded-xl text-xs">حذف كل الباركود</button>
+                                                        )}
                                                     </div>
                                                 </div>
 
@@ -1433,10 +1530,10 @@
                                                             <tr>
                                                                 <th className="p-3">#</th>
                                                                 <th className="p-3">رمز البطاقة</th>
-                                                                <th className="p-3">نوع الجائزة</th>
+                                                                <th className="p-3">القرعة</th>
                                                                 <th className="p-3">الحالة</th>
                                                                 <th className="p-3">وقت التسجيل</th>
-                                                                <th className="p-3">إجراء</th>
+                                                                {isMasterUnlocked && <th className="p-3">إجراء</th>}
                                                             </tr>
                                                         </thead>
                                                         <tbody className="divide-y divide-[#2D2D2D]">
@@ -1446,16 +1543,18 @@
                                                                     <tr key={c.code} className="hover:bg-[#222]">
                                                                         <td className="p-3 text-gray-400">{c.seq}</td>
                                                                         <td className="p-3 font-mono font-black text-amber-400" dir="ltr">{c.code}</td>
-                                                                        <td className="p-3 font-bold">{c.label}</td>
+                                                                        <td className="p-3 font-bold">{CONTEST_LABEL}</td>
                                                                         <td className="p-3">
                                                                             {rec ? <span className="text-red-400 font-black">تم التسجيل سابقاً</span> : <span className="text-emerald-400 font-bold">متاحة</span>}
                                                                         </td>
                                                                         <td className="p-3 text-gray-400">{rec ? rec.claimedAt : '-'}</td>
-                                                                        <td className="p-3">
-                                                                            {rec ? (
-                                                                                <button onClick={() => handleUnlockContestCode(c.code)} className="px-2.5 py-1 bg-amber-950/70 text-amber-300 border border-amber-800 rounded-lg font-bold">إعادة إتاحة</button>
-                                                                            ) : '-'}
-                                                                        </td>
+                                                                        {isMasterUnlocked && (
+                                                                            <td className="p-3">
+                                                                                {rec ? (
+                                                                                    <button onClick={() => handleUnlockContestCode(c.code)} className="px-2.5 py-1 bg-amber-950/70 text-amber-300 border border-amber-800 rounded-lg font-bold">إعادة إتاحة</button>
+                                                                                ) : '-'}
+                                                                            </td>
+                                                                        )}
                                                                     </tr>
                                                                 );
                                                             })}
@@ -1512,6 +1611,38 @@
                                                 <div className="text-lg font-black text-emerald-400">+{reportStats.netProfit.toLocaleString()} د.ع</div>
                                             </div>
                                         </div>
+
+                                        <div className="bg-[#1E1E1E] rounded-2xl border border-[#2D2D2D] p-5">
+                                            <h3 className="font-black text-white text-sm mb-3">سجل فواتير الكاشير</h3>
+                                            <div className="overflow-x-auto">
+                                                <table className="w-full text-right text-xs">
+                                                    <thead>
+                                                        <tr className="bg-[#252525] text-gray-300 font-black border-b border-[#333]">
+                                                            <th className="p-3">رقم الفاتورة</th>
+                                                            <th className="p-3">التاريخ</th>
+                                                            <th className="p-3">الإجمالي</th>
+                                                            <th className="p-3">الربح</th>
+                                                            {isMasterUnlocked && <th className="p-3 text-center">إجراءات</th>}
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-[#2D2D2D]">
+                                                        {filteredOrders.map(ord => (
+                                                            <tr key={ord.id}>
+                                                                <td className="p-3 font-mono text-pink-400">{ord.id}</td>
+                                                                <td className="p-3 text-gray-300">{ord.date}</td>
+                                                                <td className="p-3 font-black text-white">{ord.total.toLocaleString()} د.ع</td>
+                                                                <td className="p-3 font-bold text-emerald-400">{(ord.profit || 0).toLocaleString()} د.ع</td>
+                                                                {isMasterUnlocked && (
+                                                                    <td className="p-3 text-center">
+                                                                        <button onClick={() => handleDeleteOrder(ord.id)} className="px-2.5 py-1 bg-red-950/60 text-red-400 rounded-lg font-bold">حذف</button>
+                                                                    </td>
+                                                                )}
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        </div>
                                     </div>
                                 </div>
                             )}
@@ -1520,8 +1651,18 @@
                         {/* الشريط المتحرك السفلي */}
                         <footer className="fixed bottom-0 left-0 right-0 bg-[#181818] border-t border-[#2D2D2D] text-pink-400 font-black text-xs py-1.5 overflow-hidden z-30">
                             <div className="whitespace-nowrap overflow-hidden">
-                                <span className="animate-marquee inline-block">
-                                    مصمم التطبيق مهند صباح 07869991700 &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; حلويات ومرطبات الشهد خاتون - نظام نقطة البيع والمسابقات المتكامل &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; مصمم التطبيق مهند صباح 07869991700
+                                <span className="animate-marquee inline-flex items-center gap-2">
+                                    <span>مصمم التطبيق مهند صباح</span>
+                                    <span className="inline-flex items-center gap-1 text-amber-300" dir="ltr"><i className="fa-brands fa-instagram"></i> {INSTA_HANDLE}</span>
+                                    <span>•</span>
+                                    <span dir="ltr">{FACTORY_PHONE}</span>
+                                    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+                                    <span>حلويات ومرطبات الشهد خاتون - {CONTEST_LABEL}</span>
+                                    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+                                    <span>مصمم التطبيق مهند صباح</span>
+                                    <span className="inline-flex items-center gap-1 text-amber-300" dir="ltr"><i className="fa-brands fa-instagram"></i> {INSTA_HANDLE}</span>
+                                    <span>•</span>
+                                    <span dir="ltr">{FACTORY_PHONE}</span>
                                 </span>
                             </div>
                         </footer>
@@ -1533,7 +1674,7 @@
                                     <div className="w-12 h-12 rounded-full bg-pink-600/20 text-pink-500 flex items-center justify-center text-xl mx-auto">
                                         <i className="fa-solid fa-lock"></i>
                                     </div>
-                                    <h3 className="font-extrabold text-base text-white">أدخل الرمز السري</h3>
+                                    <h3 className="font-extrabold text-base text-white">أدخل الرمز الرئيسي</h3>
                                     <form onSubmit={handlePinSubmit} className="space-y-3">
                                         <input type="password" maxLength="10" value={enteredPin} onChange={e => { setEnteredPin(e.target.value); setPinError(false); }} placeholder="••••" className="w-full text-center tracking-widest text-lg font-bold py-2 bg-[#252525] border border-[#333] rounded-xl text-white" autoFocus />
                                         {pinError && <p className="text-red-400 text-xs font-bold">الرمز السري غير صحيح!</p>}
@@ -1570,7 +1711,9 @@
                                     <div className="flex justify-center pt-1">
                                         <FastQRCode text={`Order: ${currentInvoice.id} | Total: ${currentInvoice.total}`} size={80} />
                                     </div>
-                                    <div className="text-center text-[10px] font-bold text-gray-500">مصمم التطبيق مهند صباح 07869991700</div>
+                                    <div className="text-center text-[10px] font-bold text-gray-500">
+                                        مصمم التطبيق مهند صباح • <i className="fa-brands fa-instagram"></i> {INSTA_HANDLE} • {FACTORY_PHONE}
+                                    </div>
                                     <div className="flex gap-2 pt-2">
                                         <button onClick={triggerA4Print} className="flex-1 bg-pink-600 hover:bg-pink-500 text-white font-black py-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5">
                                             <i className="fa-solid fa-print"></i> طباعة الوصل (A4)
@@ -1618,7 +1761,7 @@
                                     <div className="flex justify-between items-center border-b-2 border-black pb-4 mb-5">
                                         <div>
                                             <h1 className="text-3xl font-black text-black">حلويات ومرطبات الشهد خاتون</h1>
-                                            <p className="text-sm font-bold text-gray-700 mt-1">كربلاء المقدسة - وصل مبيعات نقدية</p>
+                                            <p className="text-sm font-bold text-gray-700 mt-1">كربلاء المقدسة - هاتف: {FACTORY_PHONE}</p>
                                         </div>
                                         <div className="text-left border-2 border-black rounded-xl px-4 py-2">
                                             <div className="text-xs font-bold text-gray-600">رقم الوصل</div>
@@ -1665,7 +1808,7 @@
                                             </div>
                                             <div className="text-xs font-bold text-gray-700 space-y-1">
                                                 <div>شكراً لزيارتكم حلويات ومرطبات الشهد خاتون</div>
-                                                <div>يرجى الاحتفاظ بالوصل للمراجعة</div>
+                                                <div>للتواصل: {FACTORY_PHONE}</div>
                                             </div>
                                         </div>
 
@@ -1678,8 +1821,8 @@
                                     </div>
 
                                     <div className="border-t border-dashed border-gray-500 pt-3 flex justify-between items-center text-xs font-bold text-gray-700">
-                                        <span>مصمم التطبيق: مهند صباح - 07869991700</span>
-                                        <span>نظام الكاشير والمخزون المتكامل</span>
+                                        <span>مصمم التطبيق مهند صباح • @{INSTA_HANDLE}</span>
+                                        <span>{FACTORY_PHONE}</span>
                                     </div>
                                 </div>
                             </div>
