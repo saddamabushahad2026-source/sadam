@@ -18,10 +18,10 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 
-    <!-- ربط كود Firebase الموحد -->
+    <!-- ربط كود Firebase الموحد (إصدار مستقر 10.12.2 لمنع تعطل التشغيل) -->
     <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-app.js";
-        import { getDatabase, ref, set, onValue, push, remove, get, update } from "https://www.gstatic.com/firebasejs/13.2.0/firebase-database.js";
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+        import { getDatabase, ref, set, onValue, push, remove, get, update } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
         const firebaseConfig = {
             apiKey: "AIzaSyBukOKBEbjkfdmG311eNmlCF4ig4pkE__4",
@@ -34,11 +34,14 @@
             measurementId: "G-DM0YFBMWT9"
         };
 
-        const app = initializeApp(firebaseConfig);
-        const db = getDatabase(app);
-
-        window.firebaseDB = { db, ref, set, onValue, push, remove, get, update };
-        window.dispatchEvent(new Event('firebase-ready'));
+        try {
+            const app = initializeApp(firebaseConfig);
+            const db = getDatabase(app);
+            window.firebaseDB = { db, ref, set, onValue, push, remove, get, update };
+            window.dispatchEvent(new Event('firebase-ready'));
+        } catch (err) {
+            console.error("Firebase init error:", err);
+        }
     </script>
 
     <script>
@@ -166,9 +169,10 @@
                 width: 210mm !important;
                 height: 297mm !important;
                 margin: 0 !important;
-                padding: 10mm !important;
+                padding: 8mm !important;
                 box-sizing: border-box !important;
-                display: block !important;
+                display: flex !important;
+                flex-direction: column !important;
                 background: #ffffff !important;
                 break-inside: avoid !important;
                 page-break-inside: avoid !important;
@@ -185,33 +189,41 @@
             .a4-sticker-page .modern-sticker {
                 width: 100% !important;
                 height: 100% !important;
-                min-height: 277mm !important;
-                max-height: 277mm !important;
-                border-radius: 18px !important;
-                border-width: 3mm !important;
-                padding: 12mm 10mm 8mm !important;
+                min-height: 0 !important;
+                max-height: none !important;
+                border-radius: 16px !important;
+                border-width: 2.5mm !important;
+                padding: 8mm 8mm 6mm !important;
                 margin: 0 !important;
                 box-sizing: border-box !important;
                 display: flex !important;
                 flex-direction: column !important;
                 justify-content: space-between !important;
+                overflow: hidden !important;
             }
 
             .a4-sticker-page .modern-sticker::before {
-                height: 10px !important;
+                height: 8px !important;
             }
 
             .a4-sticker-page .a4-fill-body {
                 flex: 1 1 auto !important;
+                min-height: 0 !important;
                 display: flex !important;
                 flex-direction: column !important;
                 justify-content: space-between !important;
+                gap: 5mm !important;
             }
         }
     </style>
 </head>
 <body class="bg-[#121212] text-gray-200 min-h-screen antialiased">
-    <div id="root"></div>
+    <div id="root">
+        <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;color:#f59e0b;font-family:Cairo,sans-serif;">
+            <div style="font-size:22px;font-weight:900;">جاري تشغيل النظام...</div>
+            <div style="font-size:13px;color:#9ca3af;margin-top:8px;">حلويات ومرطبات الشهد خاتون</div>
+        </div>
+    </div>
 
     <script type="text/babel">
         const { useState, useEffect, useMemo, useRef } = React;
@@ -283,38 +295,38 @@
             return <div ref={ref} className="flex items-center justify-center"></div>;
         });
 
-        // تصميم بطاقة الستيكر المعدّل حسب الطلب
+        // تصميم بطاقة الستيكر المعدّل حسب الطلب (A4 كامل + ظهور الهامش السفلي)
         const StickerCardContent = React.memo(({ card, baseUrl, isPrintA4 = false }) => {
             const cleanUrl = (baseUrl || '').trim();
             return (
                 <div className="modern-sticker">
                     <div className={`flex flex-col justify-between flex-1 ${isPrintA4 ? 'a4-fill-body' : ''}`}>
                         {/* الأعلى: حلويات الشهد خاتون */}
-                        <div className={`bg-gradient-to-l from-[#5c1119] to-[#8d1a27] text-white rounded-2xl text-center border-2 border-[#e6be4c] shadow-sm ${isPrintA4 ? 'py-10 px-6 mb-6 border-4' : 'py-3 px-2 mb-3'}`}>
-                            <div className={`font-black text-[#ffe28a] ${isPrintA4 ? 'text-6xl leading-tight' : 'text-lg'}`}>
+                        <div className={`bg-gradient-to-l from-[#5c1119] to-[#8d1a27] text-white rounded-2xl text-center border-2 border-[#e6be4c] shadow-sm flex-shrink-0 ${isPrintA4 ? 'py-7 px-6 border-4' : 'py-3 px-2 mb-3'}`}>
+                            <div className={`font-black text-[#ffe28a] ${isPrintA4 ? 'text-5xl leading-tight' : 'text-lg'}`}>
                                 حلويات الشهد خاتون
                             </div>
                         </div>
 
                         {/* الوسط: امسح الكود للربح + QR Code كبير + بجانبه الرقم MUH-... */}
-                        <div className={`bg-white border-2 border-dashed border-[#c79b3b] rounded-3xl flex flex-col items-center justify-center flex-1 ${isPrintA4 ? 'p-10 mb-6 border-4' : 'p-3 mb-3'}`}>
-                            <div className={`font-black text-[#5c1119] text-center ${isPrintA4 ? 'text-5xl mb-10' : 'text-sm mb-3'}`}>
+                        <div className={`bg-white border-2 border-dashed border-[#c79b3b] rounded-3xl flex flex-col items-center justify-center flex-1 min-h-0 ${isPrintA4 ? 'p-6 border-4' : 'p-3 mb-3'}`}>
+                            <div className={`font-black text-[#5c1119] text-center ${isPrintA4 ? 'text-4xl mb-6' : 'text-sm mb-3'}`}>
                                 امسح الكود للربح
                             </div>
 
-                            <div className={`flex items-center justify-center w-full ${isPrintA4 ? 'gap-10 flex-row' : 'gap-2.5 flex-row'}`}>
+                            <div className={`flex items-center justify-center w-full ${isPrintA4 ? 'gap-8 flex-row' : 'gap-2.5 flex-row'}`}>
                                 {/* QR Code بحجم كبير */}
-                                <div className={`${isPrintA4 ? 'w-[340px] h-[340px] p-4 border-4' : 'w-[125px] h-[125px] p-1.5 border-2'} flex-shrink-0 bg-white border-[#d4af37] rounded-2xl flex items-center justify-center shadow-sm`}>
-                                    <FastQRCode text={`${cleanUrl}?c=${card.code}`} size={isPrintA4 ? 305 : 112} />
+                                <div className={`${isPrintA4 ? 'w-[280px] h-[280px] p-3 border-4' : 'w-[125px] h-[125px] p-1.5 border-2'} flex-shrink-0 bg-white border-[#d4af37] rounded-2xl flex items-center justify-center shadow-sm`}>
+                                    <FastQRCode text={`${cleanUrl}?c=${card.code}`} size={isPrintA4 ? 250 : 112} />
                                 </div>
 
                                 {/* الرقم المخصص بجانبه (MUH-XXXX) */}
                                 <div className="flex-1 flex flex-col items-center justify-center text-center">
-                                    <div className={`font-bold text-[#6b4c35] ${isPrintA4 ? 'text-2xl mb-3' : 'text-[10px] mb-1'}`}>
+                                    <div className={`font-bold text-[#6b4c35] ${isPrintA4 ? 'text-2xl mb-2' : 'text-[10px] mb-1'}`}>
                                         رقم البطاقة:
                                     </div>
                                     <div
-                                        className={`bg-[#fdf6e7] border-2 border-[#d4af37] text-[#3d090e] font-black text-center rounded-2xl w-full shadow-inner ${isPrintA4 ? 'text-5xl py-6 px-4 tracking-widest border-4' : 'text-sm py-2 px-1 tracking-wide'}`}
+                                        className={`bg-[#fdf6e7] border-2 border-[#d4af37] text-[#3d090e] font-black text-center rounded-2xl w-full shadow-inner ${isPrintA4 ? 'text-4xl py-5 px-3 tracking-widest border-4' : 'text-sm py-2 px-1 tracking-wide'}`}
                                         dir="ltr"
                                     >
                                         {card.code}
@@ -324,19 +336,19 @@
                         </div>
 
                         {/* أسفل الوسط: رقم الهاتف للاستفسار وطلب الحلويات */}
-                        <div className={`bg-[#fdf6e7] border-2 border-[#d4af37] rounded-2xl text-center ${isPrintA4 ? 'py-6 px-6 mb-6 border-4' : 'py-2 px-2 mb-2.5'}`}>
-                            <div className={`font-extrabold text-[#5c1119] ${isPrintA4 ? 'text-3xl mb-2' : 'text-[10px] mb-0.5'}`}>
+                        <div className={`bg-[#fdf6e7] border-2 border-[#d4af37] rounded-2xl text-center flex-shrink-0 ${isPrintA4 ? 'py-5 px-6 border-4' : 'py-2 px-2 mb-2.5'}`}>
+                            <div className={`font-extrabold text-[#5c1119] ${isPrintA4 ? 'text-2xl mb-1' : 'text-[10px] mb-0.5'}`}>
                                 للاستفسار وطلب الحلويات
                             </div>
-                            <div className={`font-black text-[#8d1a27] tracking-wider ${isPrintA4 ? 'text-5xl' : 'text-sm'}`} dir="ltr">
-                                <i className={`fa-solid fa-phone ${isPrintA4 ? 'ml-3 text-4xl' : 'ml-1.5 text-xs'}`}></i>
+                            <div className={`font-black text-[#8d1a27] tracking-wider ${isPrintA4 ? 'text-4xl' : 'text-sm'}`} dir="ltr">
+                                <i className={`fa-solid fa-phone ${isPrintA4 ? 'ml-3 text-3xl' : 'ml-1.5 text-xs'}`}></i>
                                 {FACTORY_PHONE}
                             </div>
                         </div>
                     </div>
 
                     {/* الأسفل: مصمم التطبيق مهند صباح وعلامة الانستقرام والمعرف */}
-                    <div className={`font-amiri italic font-bold text-[#6b4c35] border-t-2 border-dashed border-[#e2c588] flex flex-wrap justify-center items-center ${isPrintA4 ? 'text-3xl pt-5 gap-4' : 'text-[10px] pt-2 gap-1.5'}`}>
+                    <div className={`font-amiri italic font-bold text-[#6b4c35] border-t-2 border-dashed border-[#e2c588] flex flex-wrap justify-center items-center flex-shrink-0 ${isPrintA4 ? 'text-2xl pt-4 mt-4 gap-3' : 'text-[10px] pt-2 gap-1.5'}`}>
                         <span>مصمم التطبيق مهند صباح</span>
                         <span className="text-[#c79b3b]">•</span>
                         <span className="font-cairo not-italic font-extrabold text-[#5c1119] inline-flex items-center gap-1" dir="ltr">
@@ -347,7 +359,7 @@
             );
         });
 
-        // شاشة الزبون عند مسح الباركود (تحويل مباشر للصورة 2 بدون تفاصيل)
+        // شاشة الزبون عند مسح الباركود
         function CustomerScanView({ codeParam }) {
             const [status, setStatus] = useState('loading');
             const [cardData, setCardData] = useState(null);
@@ -460,7 +472,7 @@
             const [activeTab, setActiveTab] = useState('pos');
             const [isPinModalOpen, setIsPinModalOpen] = useState(false);
             const [pendingTab, setPendingTab] = useState(null);
-            const [pinMode, setPinMode] = useState('tab'); // 'tab' | 'master'
+            const [pinMode, setPinMode] = useState('tab');
             const [isMasterUnlocked, setIsMasterUnlocked] = useState(false);
             const [enteredPin, setEnteredPin] = useState('');
             const [pinError, setPinError] = useState(false);
@@ -806,7 +818,7 @@
                 setCart([]);
             };
 
-            // مبيعات المعمل (إضافة + تعديل + حذف مقفول بالرمز الرئيسي)
+            // مبيعات المعمل
             const handleAddOrUpdateFactorySale = (e) => {
                 e.preventDefault();
                 if (!selectedFactoryProduct) return alert('الرجاء اختيار مادة من المخزن!');
@@ -876,7 +888,7 @@
                 }
             };
 
-            // الصرفيات (إضافة + تعديل + حذف مقفول بالرمز الرئيسي)
+            // الصرفيات
             const handleAddOrUpdateExpense = (e) => {
                 e.preventDefault();
                 const amt = parseFloat(expenseAmount);
